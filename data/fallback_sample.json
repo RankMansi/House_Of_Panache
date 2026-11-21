@@ -1,0 +1,7 @@
+[
+  {"id": "fb-1", "title": "PLACEHOLDER vintage denim jacket", "price": 28.0, "currency": "USD", "image_url": null, "url": null, "seller": "placeholder", "condition": ["secondhand"], "available": true, "source": "fallback_dataset"},
+  {"id": "fb-2", "title": "PLACEHOLDER y2k baby tee", "price": 12.0, "currency": "USD", "image_url": null, "url": null, "seller": "placeholder", "condition": ["secondhand"], "available": true, "source": "fallback_dataset"},
+  {"id": "fb-3", "title": "PLACEHOLDER minimalist wool coat", "price": 65.0, "currency": "USD", "image_url": null, "url": null, "seller": "placeholder", "condition": ["secondhand"], "available": true, "source": "fallback_dataset"},
+  {"id": "fb-4", "title": "PLACEHOLDER pleated midi skirt", "price": 22.0, "currency": "USD", "image_url": null, "url": null, "seller": "placeholder", "condition": ["secondhand"], "available": true, "source": "fallback_dataset"},
+  {"id": "fb-5", "title": "PLACEHOLDER leather shoulder bag", "price": 40.0, "currency": "USD", "image_url": null, "url": null, "seller": "placeholder", "condition": ["secondhand"], "available": true, "source": "fallback_dataset"}
+]

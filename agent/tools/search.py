@@ -1,0 +1,62 @@
+"""search_products: the tool the agent calls. Wraps the Shopify search with
+one retry, a fallback dataset, and the budget/secondhand checks."""
+import json
+from pathlib import Path
+
+from .shopify import CatalogError, shopify_search
+
+FALLBACK_FILE = Path(__file__).resolve().parents[2] / "data" / "fallback_sample.json"
+
+
+def _fallback_search(query, limit):
+    items = json.loads(FALLBACK_FILE.read_text())
+    words = [w for w in (query or "").lower().split() if len(w) > 2]
+    hits = [i for i in items if any(w in i["title"].lower() for w in words)]
+    return (hits or items)[:limit]
+
+
+def search_products(args, ctx, _search=None):
+    search = _search or shopify_search
+    query = args.get("query", "")
+    budget = args.get("budget_max", ctx["state"].get("budget_max"))
+    limit = min(int(args.get("limit") or 10), 20)
+    image_b64 = ctx.get("uploads", {}).get(args.get("image_id"))
+
+    source, note, listings = "shopify", None, None
+    for attempt in range(2):  # first try + one retry
+        try:
+            listings = search(query, budget_max=budget, limit=limit, image_b64=image_b64)
+            break
+        except CatalogError as e:
+            note = str(e)
+    if listings is None:
+        source = "fallback_dataset"
+        listings = _fallback_search(query, limit)
+        note = f"live catalog unavailable ({note}), using the backup dataset"
+
+    # enforce the filters in code instead of trusting the search or the model
+    kept = []
+    for l in listings:
+        if budget is not None and l["price"] > budget:
+            continue
+        if "secondhand" not in l.get("condition", []):
+            continue
+        if not l.get("available", True):
+            continue
+        kept.append(l)
+
+    state = ctx["state"]
+    state["budget_max"] = budget
+    state["search_source"] = source
+    for l in kept:
+        state["listings"][l["id"]] = l
+
+    # the model only needs a short version. full data stays in state for the frontend
+    short = [
+        {"id": l["id"], "title": l["title"][:80], "price": l["price"], "seller": l["seller"]}
+        for l in kept
+    ]
+    out = {"source": source, "count": len(short), "listings": short}
+    if note:
+        out["note"] = note
+    return out
