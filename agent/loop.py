@@ -1,6 +1,7 @@
 """The agent loop: ask the model what to do, run the tools it picks, feed the
 results back, repeat until it answers or hits the tool call limit."""
 import json
+import re
 
 from .llm import ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
@@ -19,21 +20,26 @@ def new_state():
         "outfits": [],
         "budget_max": None,
         "search_source": None,
+        "feedback": [],
     }
 
 
 def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progress=None,
-              tools=None, max_tool_calls=MAX_TOOL_CALLS):
+              tools=None, max_tool_calls=MAX_TOOL_CALLS, preferences=None):
     """Run one user request.
 
     history:     earlier chat messages in OpenAI format (role/content), optional
     uploads:     {image_id: base64 string} for photos uploaded with this message
     on_progress: callback(event dict) so the frontend can show what's happening
+    preferences: {"budget_max": 50, "size": "S"} from the form next to the chat, optional
     Returns a dict with the reply text, outfit cards, and a trace of tool calls.
     """
     tools = tools or TOOLS
     emit = on_progress or (lambda event: None)
-    ctx = {"user_id": user_id, "uploads": uploads or {}, "state": new_state()}
+    ctx = {"user_id": user_id, "uploads": uploads or {}, "state": new_state(),
+           "preferences": preferences or {}}
+    if ctx["preferences"].get("budget_max") is not None:
+        ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += history or []
@@ -87,7 +93,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     emit({"type": "done"})
     state = ctx["state"]
     return {
-        "reply": reply.content or "",
+        "reply": _drop_fake_links(reply.content or "", state),
         "outfits": _outfit_cards(state),
         "listings": list(state["listings"].values()),
         "search_source": state["search_source"],
@@ -107,6 +113,18 @@ def _run_tool(tc, tools, ctx, emit):
         result = {"error": f"{tc.name} failed: {e}"}
     emit({"type": "tool_end", "tool": tc.name, "ok": "error" not in result})
     return result
+
+
+def _drop_fake_links(text, state):
+    """The model only sees listing ids and titles, so any link it writes that isn't
+    a real listing url is made up. Keep the link text, drop the link."""
+    real = {l.get("url") for l in state["listings"].values()}
+
+    def fix(m):
+        return m.group(0) if m.group(2) in real else m.group(1)
+
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", fix, text)
+    return re.sub(r"https?://[^\s)]+", lambda m: m.group(0) if m.group(0) in real else "", text)
 
 
 def _outfit_cards(state):

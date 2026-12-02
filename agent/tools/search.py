@@ -19,6 +19,9 @@ def search_products(args, ctx, _search=None):
     search = _search or shopify_search
     query = args.get("query", "")
     budget = args.get("budget_max", ctx["state"].get("budget_max"))
+    form_budget = (ctx.get("preferences") or {}).get("budget_max")
+    if form_budget is not None:  # the budget in the form is a hard cap, the model can't raise it
+        budget = min(budget, form_budget) if budget is not None else form_budget
     limit = min(int(args.get("limit") or 10), 20)
     image_b64 = ctx.get("uploads", {}).get(args.get("image_id"))
 

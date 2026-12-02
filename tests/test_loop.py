@@ -89,3 +89,12 @@ def test_catalog_product_is_flattened():
                              "seller": {"name": "Ragstock"}}]}
     l = _to_listing(product)
     assert l["price"] == 24.49 and l["seller"] == "Ragstock" and l["image_url"] == "https://img/p.jpg"
+
+
+def test_made_up_links_are_removed_from_the_reply():
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
+    script = [[("search_products", {"query": "tops"})],
+              "Try [this top](https://example.com/999) or [the real one](https://example.com/1). See https://fake.shop/x"]
+    result = run_agent("tops", "u1", FakeLLM(script), tools=tools)
+    assert "example.com/999" not in result["reply"] and "fake.shop" not in result["reply"]
+    assert "this top" in result["reply"] and "[the real one](https://example.com/1)" in result["reply"]
