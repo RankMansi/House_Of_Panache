@@ -10,7 +10,7 @@ Then open http://localhost:8000/docs. Every endpoint is listed there and you can
 in the browser. No key? Run `PANACHE_FAKE_LLM=1 uvicorn server:app --port 8000` and you get
 the scripted fake model (same response shape, real search).
 
-`user_id` is any string you pick per user (we don't have login).
+`user_id` is any string you pick per user (we don't have login). Same id = same closet.
 
 ## POST /chat
 
@@ -25,7 +25,7 @@ the scripted fake model (same response shape, real search).
 
 Only `user_id` and `message` are required. Send closet photos or a moodboard screenshot in
 `images` (max 10, about 6 MB each) and say what they are in the message, e.g. "add these to
-my closet" or "this is my moodboard". (Photo analysis is still a stub, so the tags are fake for now.)
+my closet" or "this is my moodboard".
 
 Response:
 
@@ -41,7 +41,8 @@ Response:
  "listings": [...],
  "search_source": "shopify | fallback_dataset | null",
  "trace": [{"tool": "retrieve_memory", "args": {...}, "ok": true}],
- "hit_tool_limit": false}
+ "hit_tool_limit": false,
+ "closet": [{"item_id": "...", "...": "...", "photo_url": "/closet/mansi-test/c1a2b3c4/photo"}]}
 ```
 
 `outfits` can be empty (for example when the agent asks a follow-up question). Then just
@@ -61,8 +62,30 @@ data: {"type": "result", "reply": "...", "outfits": [...], ...}
 The last event is `result` (same fields as /chat) or `{"type": "error", "message": "..."}`.
 Use `fetch` and read the body stream. `EventSource` won't work because this is a POST.
 
-## Not there yet
+## Closet
 
-Closet endpoints (list / edit tags / delete / photo), `POST /feedback`, and user-data
-endpoints come once the storage part is in. Until then the closet you get back in the outfit
-cards is the fake one from `agent/tools/stubs.py`.
+| | |
+|---|---|
+| `GET /closet/{user_id}` | `{"items": [...]}` |
+| `PATCH /closet/{user_id}/{item_id}` | fix tags. body: any of `category`, `type`, `color`, `style_tags`, `description` |
+| `DELETE /closet/{user_id}/{item_id}` | remove one item |
+| `GET /closet/{user_id}/{item_id}/photo` | the photo |
+
+`category` is one of `top, bottom, dress, outerwear, shoes, bag, accessory`. The closet holds
+10 items max.
+
+## Feedback
+
+`POST /feedback` for the thumbs up / down buttons:
+
+```json
+{"user_id": "mansi-test", "rating": "up", "outfit_title": "Outfit 1",
+ "listing_ids": ["..."], "titles": ["Vintage denim jacket"], "note": "optional"}
+```
+
+`rating` is `"up"` or `"down"`. A thumbs-down listing ranks lower next time.
+
+## User data
+
+- `GET /users/{user_id}`: everything saved about them (style profile, preferences, feedback, closet)
+- `DELETE /users/{user_id}`: deletes all of it

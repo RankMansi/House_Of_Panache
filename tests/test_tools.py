@@ -1,10 +1,18 @@
+import base64
+
+from agent import ai, store
 from agent.loop import new_state
 from agent.tools.categories import guess_category
+from agent.tools.closet import MAX_CLOSET, analyze_closet, save_closet
+from agent.tools.memory import retrieve_memory, save_feedback
 from agent.tools.ranking import rank_products, recommend_outfits
+from agent.tools.style import analyze_style
+
+PHOTO = base64.b64encode(b"\xff\xd8\xff fake jpeg").decode()
 
 
-def ctx():
-    return {"user_id": "u1", "uploads": {}, "state": new_state(), "preferences": {}}
+def ctx(user="u1", uploads=None, prefs=None):
+    return {"user_id": user, "uploads": uploads or {}, "state": new_state(), "preferences": prefs or {}}
 
 
 def listing(i, title, price):
@@ -15,7 +23,7 @@ def listing(i, title, price):
 
 def closet_item(i, category, description, tags=("y2k",), color="black"):
     return {"item_id": i, "category": category, "type": category, "color": color,
-            "style_tags": list(tags), "description": description}
+            "style_tags": list(tags), "description": description, "embedding": None}
 
 
 def test_guess_category():
@@ -23,6 +31,67 @@ def test_guess_category():
     assert guess_category("90s shirt dress") == "dress"
     assert guess_category("y2k baby tee") == "top"
     assert guess_category("mystery lot") is None
+
+
+def test_analyze_style_saves_profile_and_keeps_user_keywords(monkeypatch):
+    monkeypatch.setattr(ai, "ask_json", lambda prompt, image=None: {
+        "tags": ["Playful"], "colors": ["Pink", "Denim Blue"], "summary": "fun early 2000s looks"})
+    c = ctx()
+    out = analyze_style({"keywords": ["Y2K"]}, c)
+    assert out["style_profile"]["tags"] == ["y2k", "playful"]
+    assert store.load_user("u1")["style_profile"]["colors"] == ["pink", "denim blue"]
+    assert c["state"]["style_profile"] == out["style_profile"]
+
+
+def test_analyze_style_needs_some_input():
+    assert "error" in analyze_style({}, ctx())
+
+
+def test_closet_photos_are_tagged_saved_and_come_back(monkeypatch):
+    answers = iter([
+        {"is_clothing": True, "category": "bottom", "type": "Jeans", "color": "Blue",
+         "style_tags": ["Y2K"], "description": "low-rise flare jeans"},
+        {"is_clothing": False},
+    ])
+    monkeypatch.setattr(ai, "ask_json", lambda prompt, image=None: next(answers))
+    monkeypatch.setattr(ai, "embed", lambda texts: [[1.0, 0.0] for _ in texts])
+    c = ctx(uploads={"a": PHOTO, "b": PHOTO})
+
+    out = analyze_closet({"image_ids": ["a", "b", "missing"]}, c)
+    assert len(out["items"]) == 1 and len(out["skipped"]) == 2
+    assert out["items"][0]["type"] == "jeans"
+
+    saved = save_closet({}, c)
+    assert saved["saved"] == 1
+    item_id = saved["item_ids"][0]
+    assert store.photo_path("u1", item_id) is not None
+
+    again = retrieve_memory({"query": "jeans"}, ctx())  # a new request, same user
+    assert again["closet_items"][0]["item_id"] == item_id
+    assert "embedding" not in again["closet_items"][0]
+
+
+def test_closet_is_capped(monkeypatch):
+    monkeypatch.setattr(ai, "embed", lambda texts: [[1.0] for _ in texts])
+    store.update_user("u1", lambda r: r["closet"].extend(
+        closet_item(f"c{n}", "top", "tee") for n in range(MAX_CLOSET - 1)))
+    c = ctx()
+    c["state"]["analyzed_items"] = {f"n{n}": closet_item(f"n{n}", "top", "tee") for n in range(3)}
+    out = save_closet({}, c)
+    assert out["saved"] == 1 and "full" in out["note"]
+    assert len(store.load_user("u1")["closet"]) == MAX_CLOSET
+
+
+def test_retrieve_memory_picks_relevant_items_by_embedding(monkeypatch):
+    items = [dict(closet_item(f"c{n}", "top", f"item {n}"), embedding=[1.0, 0.0]) for n in range(8)]
+    items[7]["embedding"] = [0.0, 1.0]
+    store.update_user("u1", lambda r: r["closet"].extend(items))
+    monkeypatch.setattr(ai, "embed", lambda texts: [[0.0, 1.0]])
+    c = ctx(prefs={"budget_max": 40, "size": None})
+    out = retrieve_memory({"query": "something"}, c)
+    assert out["closet_items"][0]["item_id"] == "c7" and len(out["closet_items"]) == 6
+    assert out["closet_size"] == 8 and len(c["state"]["closet_items"]) == 8
+    assert out["preferences"] == {"budget_max": 40} and c["state"]["budget_max"] == 40
 
 
 def test_rank_prefers_style_match_cheap_and_closet_gap():
@@ -42,13 +111,15 @@ def test_rank_prefers_style_match_cheap_and_closet_gap():
     assert "no bottom in the closet yet" in ranked[0]["reason"]
 
 
-def test_disliked_listing_drops():
+def test_disliked_listing_drops(monkeypatch):
     c = ctx()
     c["state"].update(budget_max=50, listings={"a": listing("a", "y2k tee", 20),
                                                 "b": listing("b", "y2k tee", 21)},
-                      style_profile={"tags": ["y2k"], "colors": [], "summary": ""},
-                      feedback=[{"rating": "down", "listing_ids": ["a"]}])
+                      style_profile={"tags": ["y2k"], "colors": [], "summary": ""})
+    assert save_feedback({"rating": "down", "listing_ids": ["a"], "note": "too short"}, c) == {"saved": True}
+    c["state"]["feedback"] = store.load_user("u1")["feedback"]
     assert rank_products({}, c)["ranked"][0]["id"] == "b"
+    assert "error" in save_feedback({"rating": "meh"}, c)
 
 
 def test_outfits_use_closet_pieces_and_say_what_is_missing():

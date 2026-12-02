@@ -26,20 +26,24 @@ pytest                                                    # tests, no network or
 ## How it's laid out
 
 ```
-server.py          HTTP API (chat, streaming progress)
+server.py          HTTP API (chat, streaming progress, closet, feedback)
 agent/
   loop.py          the agent loop (tool calls, limits, error handling)
   llm.py           OpenAI wrapper + a fake model for testing
-  ai.py            embedding (and vision) calls the tools can use
+  ai.py            vision + embedding calls the tools use
+  store.py         per-user storage in data/users/ (not committed)
   prompts.py       system prompt
   tools/
     __init__.py    tool registry
     schemas.py     tool definitions the model sees
+    style.py       analyze_style
+    closet.py      analyze_closet, save_closet
+    memory.py      retrieve_memory, save_feedback
     search.py      search_products (retry, fallback, budget + secondhand checks)
     shopify.py     Shopify Global Catalog MCP client
     ranking.py     rank_products, recommend_outfits
     categories.py  clothing categories shared by the tools
-    stubs.py       fake tools until the real ones are ready
+    stubs.py       old fake tools, not used anymore
 data/fallback_sample.json   placeholder backup data
 docs/TOOL_CONTRACTS.md      inputs/outputs for every tool
 docs/API.md                 endpoints for the frontend
@@ -50,9 +54,8 @@ tests/
 
 - [x] agent loop with tool call limit and error handling
 - [x] `search_products` on the live Shopify catalog, with one retry and a fallback
-- [x] first version of `rank_products`, `recommend_outfits`
-- [x] HTTP API for the frontend: `/chat` and `/chat/stream` (`docs/API.md`)
-- [ ] real `analyze_style`, `analyze_closet`, `save_closet`, `retrieve_memory` (still stubs)
-- [ ] closet + feedback endpoints (need storage)
+- [x] `analyze_style`, `analyze_closet`, `save_closet`, `retrieve_memory`, `save_feedback`
+- [x] `rank_products`, `recommend_outfits`
+- [x] HTTP API for the frontend (`docs/API.md`)
 - [ ] frontend hookup
 - [ ] real backup dataset

@@ -83,6 +83,18 @@ TOOL_SCHEMAS = [
             "occasion": {"type": "string"},
         },
     ),
+    _tool(
+        "save_feedback",
+        "Save the user's reaction to an outfit or listing so future rankings improve. "
+        "Only call this when the user says they like or dislike something.",
+        {
+            "rating": {"type": "string", "enum": ["up", "down"]},
+            "listing_ids": {"type": "array", "items": {"type": "string"}},
+            "outfit_title": {"type": "string"},
+            "note": {"type": "string", "description": "what they said, in a few words"},
+        },
+        ["rating"],
+    ),
 ]
 
 # what the frontend progress panel shows while each tool runs
@@ -94,4 +106,5 @@ PROGRESS_LABELS = {
     "search_products": "Searching for secondhand pieces",
     "rank_products": "Ranking listings",
     "recommend_outfits": "Putting outfits together",
+    "save_feedback": "Saving your feedback",
 }

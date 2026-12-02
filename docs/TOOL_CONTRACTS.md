@@ -16,7 +16,7 @@ def tool_name(args: dict, ctx: dict) -> dict
 
   - `ctx["preferences"]`: budget / size from the form, e.g. `{"budget_max": 50, "size": "S"}`
 
-To plug in a real tool, replace the stub in `agent/tools/__init__.py`.
+The registry is `agent/tools/__init__.py`.
 
 ## Shared shapes
 
@@ -41,15 +41,16 @@ To plug in a real tool, replace the stub in `agent/tools/__init__.py`.
 
 ## The tools
 
-| Tool | args | returns | also writes to `ctx["state"]` | where |
+| Tool | args | returns | also writes to `ctx["state"]` | file |
 |---|---|---|---|---|
-| `analyze_style` | `keywords?: [str]`, `image_id?: str` | `{"style_profile": {...}}` | `style_profile` | stub (Hailey) |
-| `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | stub (Hailey) |
-| `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...]}` | | stub (Hailey) |
-| `retrieve_memory` | `query: str` | `{"style_profile", "preferences", "feedback", "closet_items"}` | `style_profile`, `closet_items` (dict by `item_id`) | stub (Hailey) |
+| `analyze_style` | `keywords?: [str]`, `image_id?: str` | `{"style_profile": {...}}` | `style_profile` | `style.py` |
+| `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | `closet.py` |
+| `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...], "note?"}` | `closet_items` | `closet.py` |
+| `retrieve_memory` | `query: str` | `{"style_profile", "preferences", "feedback", "closet_items" (most relevant 6), "closet_size"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `budget_max`, `feedback` | `memory.py` |
 | `search_products` | `query: str`, `budget_max?: number`, `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
-| `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` (first version, Esha) |
-| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str` | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "why"}]}` | `outfits` | `ranking.py` (first version, Esha) |
+| `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
+| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str` | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "why"}]}` | `outfits` | `ranking.py` |
+| `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?`, `note?` | `{"saved": true}` | | `memory.py` |
 
 Why tools pass ids and not whole listings: the full listing (price, link, image) stays in
 `ctx["state"]["listings"]`, and the final outfit cards are built from that. The model never
@@ -78,26 +79,23 @@ Progress events sent to `on_progress` while it runs:
 
 ## How the pieces work
 
-- **Ranking** (`agent/tools/ranking.py`): `score = 0.5 * style match + 0.25 * price + 0.25 * closet gap`.
-  Style match is word overlap with the style profile blended with embedding similarity
-  (`agent/ai.py`, falls back to word overlap if the embedding call fails). Closet gap is 1 if
-  the user owns nothing in that category. If `state["feedback"]` has a thumbs-down for a
-  listing, it loses 0.3.
+- **Store** (`agent/store.py`): one folder per user in `data/users/` with a `record.json`
+  (style profile, preferences, feedback, closet) and the closet photos. Not committed to git.
+- **Vision and embeddings** (`agent/ai.py`): `analyze_style` and `analyze_closet` ask the vision
+  model for JSON. `save_closet` stores an embedding per item. `retrieve_memory` embeds the request
+  and returns the 6 closest closet items (all of them if the closet has 6 or fewer).
+- **Ranking**: `score = 0.5 * style match + 0.25 * price + 0.25 * closet gap`. Style match is
+  word overlap with the profile blended with embedding similarity. Closet gap is 1 if the user
+  owns nothing in that category. A listing the user thumbs-downed before loses 0.3.
 - **Outfits**: each top listing gets closet pieces for the slots it's missing (a top needs a
   bottom and shoes, and so on). If the closet has nothing for a slot we try another listing,
   and if there's none the `why` text says what's still missing.
-- **Categories** (`agent/tools/categories.py`): closet items can carry a `category`
-  (`top, bottom, dress, outerwear, shoes, bag, accessory`). If they don't, it's guessed from
-  `type` / `description`. Listings get one guessed from the title.
 - **Budget**: the budget from the form is a hard cap in `search_products`. The model can
   search lower but not higher.
-- **Still stubs**: `analyze_style`, `analyze_closet`, `save_closet`, `retrieve_memory` return
-  fake data from `agent/tools/stubs.py`.
 
 The HTTP API the frontend calls is in `docs/API.md`.
 
 ## Still open
 
 - `data/fallback_sample.json` is placeholder data. We still need to pick the real backup dataset.
-- Ranking and outfit rules are a simple first version. Change the weights or the rules freely.
-- Feedback (thumbs up/down) needs storage first. Ranking already reads `state["feedback"]`.
+- Ranking and outfit rules are simple on purpose. Tune the weights once the evals are running.

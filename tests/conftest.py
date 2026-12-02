@@ -4,11 +4,12 @@ from agent import ai
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    """Tests never call OpenAI. Ranking falls back to word overlap when embed fails."""
+def isolated(tmp_path, monkeypatch):
+    """Every test gets its own empty data folder and never calls OpenAI."""
+    monkeypatch.setenv("PANACHE_DATA_DIR", str(tmp_path / "users"))
 
-    def no_model(*args, **kwargs):
+    def offline(*args, **kwargs):
         raise ai.AIUnavailable("no model calls in tests")
 
-    monkeypatch.setattr(ai, "ask_json", no_model)
-    monkeypatch.setattr(ai, "embed", no_model)
+    monkeypatch.setattr(ai, "ask_json", offline)
+    monkeypatch.setattr(ai, "embed", offline)

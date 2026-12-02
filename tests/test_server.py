@@ -4,18 +4,43 @@ import json
 from fastapi.testclient import TestClient
 
 import server
+from agent import ai, store
 from agent.llm import FakeLLM
 
 PHOTO = base64.b64encode(b"\xff\xd8\xff fake jpeg").decode()
 client = TestClient(server.app)
 
 
-def test_chat_returns_reply(monkeypatch):
+def test_chat_returns_reply_and_saves_form_preferences(monkeypatch):
     monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["hi! what's your budget?"]))
     r = client.post("/chat", json={"user_id": "u1", "message": "hello", "budget_max": 40, "size": "S"})
     assert r.status_code == 200
-    assert r.json()["reply"] == "hi! what's your budget?"
-    assert r.json()["trace"][0]["tool"] == "retrieve_memory"
+    body = r.json()
+    assert body["reply"] == "hi! what's your budget?" and body["closet"] == []
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "S"}
+
+
+def test_upload_closet_photo_through_chat_then_edit_and_delete(monkeypatch):
+    monkeypatch.setattr(ai, "ask_json", lambda prompt, image=None: {
+        "is_clothing": True, "category": "top", "type": "tee", "color": "white",
+        "style_tags": ["casual"], "description": "white tee"})
+    monkeypatch.setattr(ai, "embed", lambda texts: [[1.0] for _ in texts])
+    script = [[("analyze_closet", {"image_ids": ["p1"]})], [("save_closet", {})], "saved it"]
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(script))
+
+    r = client.post("/chat", json={"user_id": "u2", "message": "add this to my closet",
+                                   "images": [{"id": "p1", "data": "data:image/jpeg;base64," + PHOTO}]})
+    item = r.json()["closet"][0]
+    assert item["description"] == "white tee" and item["photo_url"]
+    assert client.get(item["photo_url"]).headers["content-type"] == "image/jpeg"
+
+    r = client.patch(f"/closet/u2/{item['item_id']}", json={"color": "cream"})
+    assert r.json()["color"] == "cream"
+    assert client.patch("/closet/u2/nope", json={"color": "red"}).status_code == 404
+    assert client.patch(f"/closet/u2/{item['item_id']}", json={"category": "spaceship"}).status_code == 400
+
+    assert client.delete(f"/closet/u2/{item['item_id']}").json() == {"deleted": True}
+    assert client.get("/closet/u2").json() == {"items": []}
 
 
 def test_stream_sends_progress_then_result(monkeypatch):
@@ -24,6 +49,16 @@ def test_stream_sends_progress_then_result(monkeypatch):
     events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
     assert events[0]["type"] == "tool_start" and events[0]["tool"] == "retrieve_memory"
     assert events[-1]["type"] == "result" and events[-1]["reply"] == "done"
+
+
+def test_feedback_and_delete_everything():
+    r = client.post("/feedback", json={"user_id": "u4", "rating": "up", "listing_ids": ["x"],
+                                       "titles": ["pink tee"], "outfit_title": "Outfit 1"})
+    assert r.json()["saved"] is True
+    assert client.post("/feedback", json={"user_id": "u4", "rating": "meh"}).status_code == 400
+    assert client.get("/users/u4").json()["feedback"][0]["titles"] == ["pink tee"]
+    assert client.delete("/users/u4").json() == {"deleted": True}
+    assert client.get("/users/u4").json()["feedback"] == []
 
 
 def test_too_many_images_is_rejected():

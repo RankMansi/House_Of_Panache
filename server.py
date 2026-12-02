@@ -5,6 +5,7 @@
 
 Set PANACHE_FAKE_LLM=1 to run with the scripted fake model (no OpenAI key needed).
 """
+import base64
 import json
 import os
 import queue
@@ -15,11 +16,14 @@ from typing import Dict, List, Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from agent import run_agent
+from agent import run_agent, store
+from agent.ai import image_type
 from agent.llm import DEMO_SCRIPT, FakeLLM, OpenAILLM
+from agent.tools.categories import CATEGORIES
+from agent.tools.memory import add_feedback
 
 load_dotenv()
 app = FastAPI(title="House of Panache API")
@@ -41,6 +45,23 @@ class ChatRequest(BaseModel):
     size: Optional[str] = None
     history: List[Dict] = Field(default_factory=list)   # earlier turns: [{"role": "user", "content": "..."}]
     images: List[Image] = Field(default_factory=list)   # moodboard screenshot or closet photos
+
+
+class FeedbackRequest(BaseModel):
+    user_id: str
+    rating: str                                          # "up" or "down"
+    listing_ids: List[str] = Field(default_factory=list)
+    titles: List[str] = Field(default_factory=list)
+    outfit_title: Optional[str] = None
+    note: Optional[str] = None
+
+
+class ItemEdit(BaseModel):
+    category: Optional[str] = None
+    type: Optional[str] = None
+    color: Optional[str] = None
+    style_tags: Optional[List[str]] = None
+    description: Optional[str] = None
 
 
 def make_llm():
@@ -74,6 +95,14 @@ def _run(req, on_progress=None):
                      uploads=uploads, on_progress=on_progress, preferences=prefs)
 
 
+def _closet(user_id):
+    items = [store.public_item(i) for i in store.load_user(user_id)["closet"]]
+    for i in items:
+        i["photo_url"] = (f"/closet/{user_id}/{i['item_id']}/photo"
+                          if store.photo_path(user_id, i["item_id"]) else None)
+    return items
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -88,6 +117,7 @@ def chat(req: ChatRequest):
         raise
     except Exception as e:
         raise HTTPException(502, f"agent failed: {e}")
+    result["closet"] = _closet(req.user_id)
     return result
 
 
@@ -104,6 +134,7 @@ def chat_stream(req: ChatRequest):
             prefs = {"budget_max": req.budget_max, "size": req.size}
             result = run_agent(req.message, req.user_id, make_llm(), history=_history(req.history),
                                uploads=uploads, on_progress=events.put, preferences=prefs)
+            result["closet"] = _closet(req.user_id)
             events.put({"type": "result", **result})
         except Exception as e:
             events.put({"type": "error", "message": str(e)})
@@ -123,4 +154,68 @@ def chat_stream(req: ChatRequest):
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
-# closet, feedback and user-data endpoints get added once storage is in
+@app.get("/users/{user_id}")
+def get_user(user_id: str):
+    """Everything we have saved about this user."""
+    record = store.load_user(user_id)
+    return {"style_profile": record["style_profile"], "preferences": record["preferences"],
+            "feedback": record["feedback"], "closet": _closet(user_id)}
+
+
+@app.delete("/users/{user_id}")
+def delete_user(user_id: str):
+    return {"deleted": store.delete_user(user_id)}
+
+
+@app.get("/closet/{user_id}")
+def get_closet(user_id: str):
+    return {"items": _closet(user_id)}
+
+
+@app.patch("/closet/{user_id}/{item_id}")
+def edit_item(user_id: str, item_id: str, edit: ItemEdit):
+    """Lets the user fix the tags the vision model gave an item."""
+    changes = {k: v for k, v in edit.model_dump().items() if v is not None}
+    if "category" in changes and changes["category"] not in CATEGORIES:
+        raise HTTPException(400, f"category must be one of {CATEGORIES}")
+    found = []
+
+    def change(record):
+        for item in record["closet"]:
+            if item["item_id"] == item_id:
+                item.update(changes)
+                item["embedding"] = None  # tags changed, the old embedding is stale
+                found.append(item)
+
+    store.update_user(user_id, change)
+    if not found:
+        raise HTTPException(404, "no such closet item")
+    return store.public_item(found[0])
+
+
+@app.delete("/closet/{user_id}/{item_id}")
+def delete_item(user_id: str, item_id: str):
+    if not store.delete_item(user_id, item_id):
+        raise HTTPException(404, "no such closet item")
+    return {"deleted": True}
+
+
+@app.get("/closet/{user_id}/{item_id}/photo")
+def item_photo(user_id: str, item_id: str):
+    path = store.photo_path(user_id, item_id)
+    if not path:
+        raise HTTPException(404, "no photo for this item")
+    with open(path, "rb") as f:
+        head = f.read(12)
+    return FileResponse(path, media_type=image_type(base64.b64encode(head).decode()))
+
+
+@app.post("/feedback")
+def feedback(req: FeedbackRequest):
+    """Thumbs up / thumbs down on an outfit card."""
+    try:
+        entry = add_feedback(req.user_id, req.rating, req.listing_ids, req.titles,
+                             req.outfit_title, req.note)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"saved": True, "feedback": entry}
