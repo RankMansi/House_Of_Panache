@@ -46,7 +46,7 @@ The registry is `agent/tools/__init__.py`.
 | `analyze_style` | `keywords?: [str]`, `image_id?: str` | `{"style_profile": {...}}` | `style_profile` | `style.py` |
 | `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | `closet.py` |
 | `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...], "note?"}` | `closet_items` | `closet.py` |
-| `retrieve_memory` | `query: str` | `{"style_profile", "preferences", "feedback", "closet_items" (most relevant 6), "closet_size"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `budget_max`, `feedback` | `memory.py` |
+| `retrieve_memory` | `query: str` | `{"style_profile", "preferences" (without the saved budget), "feedback", "closet_items" (most relevant 6), "closet_size"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `feedback`. Saves form values to preferences | `memory.py` |
 | `search_products` | `query: str`, `budget_max?: number` (whole-outfit budget, also the per-item cap), `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
 | `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
 | `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras?: ["outerwear" \| "bag" \| "accessory"]` (closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "total", "why"}], "budget?"}` | `outfits` | `ranking.py` |
@@ -102,6 +102,10 @@ Progress events sent to `on_progress` while it runs:
   A `budget_max` from the model only counts if the user wrote that number. With no budget
   known, `search_products` doesn't search and returns an error telling the model to ask,
   unless the user said budget doesn't matter or the assistant already asked earlier in the chat.
+  The loop sets each conversation's budget from the form, else from the chat
+  (`conversation_budget`: "$70", "under 70", "70 dollars", or a plain number answering the
+  budget question; "no budget" clears it). A budget saved from an earlier conversation is
+  never applied on its own, so a $30 budget set for a tee doesn't cap a later wedding outfit.
 - **Color and style exclusions**: requests such as “no red or blue jackets” filter matching listing
   titles and known closet attributes. “Except my Y2K trousers” applies only to owned pieces.
   The filter recognizes “early 2000s” and “early 2000s style” as aliases for Y2K. It carries

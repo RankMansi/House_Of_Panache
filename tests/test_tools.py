@@ -192,7 +192,10 @@ def test_retrieve_memory_picks_relevant_items_by_embedding(monkeypatch):
     out = retrieve_memory({"query": "something"}, c)
     assert out["closet_items"][0]["item_id"] == "c7" and len(out["closet_items"]) == 6
     assert out["closet_size"] == 8 and len(c["state"]["closet_items"]) == 8
-    assert out["preferences"] == {"budget_max": 40} and c["state"]["budget_max"] == 40
+    # saved for the frontend's form, but neither applied nor shown to the model:
+    # the loop decides this conversation's budget
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40}
+    assert out["preferences"] == {} and c["state"]["budget_max"] is None
 
 
 def test_rank_prefers_style_match_cheap_and_closet_gap():

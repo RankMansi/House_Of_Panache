@@ -78,6 +78,40 @@ def test_budget_the_user_gave_is_used():
     assert result["outfits"][0]["budget_max"] == 50 and result["outfits"][0]["total_price"] == 20
 
 
+def test_budget_saved_in_an_earlier_conversation_is_not_applied():
+    calls = []
+    tools = tools_with_search(lambda q, **kw: calls.append(q) or [listing(1, 20), listing(2, 35)],
+                              budget_question_done=False)
+    run_agent("a y2k tee", "u1", FakeLLM(DEMO_SCRIPT), tools=tools, preferences={"budget_max": 30})
+    assert store.load_user("u1")["preferences"]["budget_max"] == 30  # kept for the form
+
+    calls.clear()
+    script = [[("search_products", {"query": "dress"})], "What's your budget for this outfit?"]
+    result = run_agent("a full outfit for a wedding", "u1", FakeLLM(script), tools=tools)
+    assert calls == [] and result["trace"][-1]["ok"] is False  # asks instead of using $30
+
+
+ASKED = {"role": "assistant", "content": "What's your budget for this outfit?"}
+
+
+@pytest.mark.parametrize("history, message, budget", [
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "around $70", 70),
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "70", 70),
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "maybe 60ish", 60),
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED, {"role": "user", "content": "$70"},
+      {"role": "assistant", "content": "Here are three outfits."}], "show me more", 70),
+    ([{"role": "user", "content": "brunch outfit under 80 dollars"},
+      {"role": "assistant", "content": "Here are three outfits."}], "actually no budget", None),
+    ([{"role": "user", "content": "an outfit for brunch, size 8"},
+      {"role": "assistant", "content": "Here are three outfits."}], "show me more", None),
+])
+def test_budget_comes_from_the_conversation_even_if_the_model_omits_it(history, message, budget):
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
+    script = [[("search_products", {"query": "top"})], [("recommend_outfits", {"extras": []})], "ok"]
+    result = run_agent(message, "u1", FakeLLM(script), tools=tools, history=history)
+    assert result["outfits"][0]["budget_max"] == budget
+
+
 @pytest.mark.parametrize("use_embeddings", [True, False])
 def test_current_request_changes_which_eligible_listing_leads(monkeypatch, use_embeddings):
     neutral_title = "Minimalist black leather jacket"

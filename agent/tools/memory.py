@@ -42,14 +42,14 @@ def retrieve_memory(args, ctx):
     # every closet item goes in state so outfits can use any of them.
     # the model only gets the most relevant few
     state["closet_items"] = {i["item_id"]: store.public_item(i) for i in record["closet"]}
-    if state.get("budget_max") is None:
-        state["budget_max"] = record["preferences"].get("budget_max")
     state["feedback"] = record["feedback"]
 
     relevant = _relevant_items(record["closet"], args.get("query", ""))
     return {
         "style_profile": state["style_profile"],
-        "preferences": record["preferences"],
+        # a saved budget is from an earlier conversation and may be stale. the
+        # model shouldn't treat it as this conversation's budget, so it isn't shown
+        "preferences": {k: v for k, v in record["preferences"].items() if k != "budget_max"},
         "feedback": [{k: f.get(k) for k in ("rating", "titles", "note")}
                      for f in record["feedback"][-RECENT_FEEDBACK:]],
         "closet_items": [store.public_item(i) for i in relevant],

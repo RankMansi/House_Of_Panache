@@ -46,7 +46,10 @@ Response:
  "closet": [{"item_id": "...", "...": "...", "photo_url": "/closet/mansi-test/c1a2b3c4/photo"}]}
 ```
 
-`budget_max` is the budget for one whole outfit, not per item. `total_price` is what the
+`budget_max` is the budget for one whole outfit, not per item. Send it on every message of a
+conversation, or leave it out and the agent uses what the user said in the chat or asks.
+The last form value is saved (see `GET /users/{user_id}` → `preferences`) so you can pre-fill
+the form, but it isn't applied unless you send it. `total_price` is what the
 listings in that outfit add up to (closet pieces are free) and stays within `budget_max`.
 
 `outfits` can be empty (for example when the agent asks a follow-up question). Then just

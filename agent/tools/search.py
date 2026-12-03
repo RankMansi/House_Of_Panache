@@ -31,6 +31,39 @@ NO_BUDGET = re.compile(
     r"|\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b")
 
 
+_AMOUNT = r"(\d+(?:\.\d+)?)"
+MONEY = re.compile(
+    rf"\$\s*{_AMOUNT}"
+    rf"|\b{_AMOUNT}\s*(?:dollars|bucks|usd)\b"
+    rf"|\b(?:under|below|less than|max|maximum|up to|budget(?: is| of)?|around|about|spend|"
+    rf"spend about|spend around)\s+{_AMOUNT}\b")
+BARE_AMOUNT = re.compile(rf"^\D{{0,20}}?{_AMOUNT}\s*(?:ish)?\D{{0,20}}$")
+
+
+def conversation_budget(messages):
+    """The budget the user gave in this conversation, latest first, or None.
+
+    messages: [{"role", "content"}] oldest first, ending with the current user message.
+    A plain number counts when it answers the assistant asking about the budget.
+    Saying the budget doesn't matter clears an earlier one."""
+    budget, asked = None, False
+    for m in messages:
+        text = (m.get("content") or "").lower().replace(",", "").replace("’", "'")
+        if m.get("role") == "assistant":
+            asked = "budget" in text
+            continue
+        amounts = [float(next(g for g in match.groups() if g)) for match in MONEY.finditer(text)]
+        if not amounts and asked:
+            bare = BARE_AMOUNT.match(text.strip())
+            amounts = [float(bare.group(1))] if bare else []
+        if amounts:
+            budget = amounts[-1]
+        elif NO_BUDGET.search(text):
+            budget = None
+        asked = False
+    return budget
+
+
 def _should_ask_budget(ctx):
     """Ask once per conversation, unless the user already said budget doesn't matter."""
     if ctx["state"].get("budget_checked") or ctx.get("asked_budget"):

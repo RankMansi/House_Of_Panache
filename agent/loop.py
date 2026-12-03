@@ -6,6 +6,7 @@ import re
 from .llm import ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
+from .tools.search import conversation_budget
 
 MAX_TOOL_CALLS = 10
 
@@ -42,8 +43,14 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
            # asked once already? then search with whatever answer the user gave
            "asked_budget": any("budget" in (m.get("content") or "").lower()
                                for m in (history or []) if m["role"] == "assistant")}
+    # this conversation's budget: the form, else what the user said in the chat. a budget
+    # saved from an earlier conversation never applies on its own
     if ctx["preferences"].get("budget_max") is not None:
         ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
+    else:
+        ctx["state"]["budget_max"] = conversation_budget(
+            [*(history or []), {"role": "user", "content": user_message}])
+
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += history or []
