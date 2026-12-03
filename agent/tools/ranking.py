@@ -17,18 +17,31 @@ NEUTRALS = {"black", "white", "grey", "gray", "beige", "cream", "navy", "denim",
 MAX_OUTFITS = 3
 # finishing pieces the model can ask for when they suit the occasion. never required
 EXTRA_SLOTS = ("outerwear", "bag", "accessory")
+# request words that say nothing about which listing fits better
+FILLER_WORDS = {"the", "and", "for", "with", "under", "need", "want", "some", "something", "outfit",
+                "outfits", "look", "looks", "find", "budget", "can", "you", "what", "wear", "dollars"}
+# a missing piece cheaper than this is almost never the thing itself (stickers, laces,
+# samples). accessories are exempt, a $3 thrifted belt is real
+MIN_PIECE_PRICE = 5
 # what to search for when nothing covers a slot
 SLOT_QUERY = {"top": "top", "bottom": "pants", "dress": "dress", "shoes": "shoes",
               "outerwear": "light jacket", "bag": "bag", "accessory": "accessories"}
 
 
-def _search_slot(slot, ctx, price_cap=None):
+def _is_placeholder(listing):
+    return listing.get("source") == "fallback_dataset"
+
+
+def _search_slot(slot, ctx, price_cap=None, fit_words=frozenset(), occasion=""):
     """Look for listings for an outfit slot that neither the closet nor the earlier searches
     cover. The model searches for the main piece but rarely for the pieces around it.
-    price_cap: what's left of the outfit budget after the cheapest main piece."""
+    price_cap: what's left of the outfit budget after the cheapest main piece.
+    fit_words: words from the request, occasion and style profile, used to pick the best match.
+    occasion: searched with the slot when given ("wedding shoes"), else the user's style."""
     state = ctx["state"]
     profile = state.get("style_profile") or {}
-    query = " ".join((profile.get("tags") or [])[:2] + [SLOT_QUERY[slot]])
+    lead = [occasion] if occasion else (profile.get("tags") or [])[:2]
+    query = " ".join(lead + [SLOT_QUERY[slot]])
     before, source, budget = set(state["listings"]), state.get("search_source"), state.get("budget_max")
     args = {"query": query, "limit": 10}
     if price_cap is not None:
@@ -41,11 +54,14 @@ def _search_slot(slot, ctx, price_cap=None):
     # for this one piece must not shrink the outfit budget
     state["search_source"], state["budget_max"] = source, budget
     keep = []
-    if found.get("source") == "shopify":  # placeholder backup data never fills an extra
-        keep = [l["id"] for l in found.get("listings", []) if guess_category(l["title"]) == slot]
-        # the query already carries the user's style, so for a supporting piece the
-        # cheapest match wins, not $175 pumps next to a $12 tee
-        keep.sort(key=lambda i: state["listings"][i]["price"])
+    if found.get("source") == "shopify":  # placeholder backup data never fills a piece
+        keep = [l["id"] for l in found.get("listings", []) if guess_category(l["title"]) == slot
+                and (slot == "accessory" or l["price"] >= MIN_PIECE_PRICE)]
+        # the best match for the request and occasion first. among equal matches the cheaper
+        # one wins, so a supporting piece isn't $175 pumps next to a $12 tee
+        order = {i: n for n, i in enumerate(keep)}
+        keep.sort(key=lambda i: (-len(fit_words & set(words(state["listings"][i]["title"]))),
+                                 state["listings"][i]["price"], order[i]))
     for i in set(state["listings"]) - before - set(keep):
         del state["listings"][i]  # only what an outfit can use reaches the frontend
     return keep
@@ -244,6 +260,16 @@ def recommend_outfits(args, ctx):
         if not any(matches_exclusion(closet_exclusions, attribute, category) for attribute in attributes):
             by_category.setdefault(category, []).append(item)
 
+    want = _profile_words(state.get("style_profile"))
+    occasion = (args.get("occasion") or "").strip()
+    excluded_words = {word for attribute, _ in closet_exclusions for word in words(attribute)}
+    request_words = (set(words(request)) | set(words(occasion))) - excluded_words
+    fit_words = {w for w in request_words | want if len(w) > 2 and not w.isdigit()} - FILLER_WORDS
+
+    def can_fill(i):
+        # placeholder backup data can be shown when it's all there is, but never fills a piece
+        return i in listings and not _is_placeholder(listings[i])
+
     # slots the outfits need (shoes, say) or the model asked for, that nothing covers yet
     needed = [s for lid in order[:MAX_OUTFITS]
               for s in NEEDS[category_of.get(lid) or "accessory"] if s != "outerwear"]
@@ -252,19 +278,14 @@ def recommend_outfits(args, ctx):
     if budget is not None:
         price_cap = budget - min(listings[i]["price"] for i in order[:MAX_OUTFITS])
     for slot in dict.fromkeys(needed + extras):
-        if by_category.get(slot) or any(category_of.get(r["id"]) == slot for r in ranked):
+        if by_category.get(slot) or any(category_of.get(r["id"]) == slot and can_fill(r["id"]) for r in ranked):
             continue
         if price_cap is not None and price_cap <= 0:
             break  # the main pieces use up the whole budget
-        for i in _search_slot(slot, ctx, price_cap):
+        for i in _search_slot(slot, ctx, price_cap, fit_words, occasion):
             listings[i] = state["listings"][i]
             category_of[i] = slot
             ranked.append({"id": i, "category": slot})
-
-    want = _profile_words(state.get("style_profile"))
-    occasion = (args.get("occasion") or "").strip()
-    excluded_words = {word for attribute, _ in closet_exclusions for word in words(attribute)}
-    request_words = (set(words(request)) | set(words(occasion))) - excluded_words
 
     # items the user turned down: never used to fill a piece. (they can still lead an
     # outfit if the model picks them, after rank_products has scored them down)
@@ -285,7 +306,7 @@ def recommend_outfits(args, ctx):
             # other listings for this slot, best ranked first, preferring ones that
             # aren't already in an earlier outfit
             options = [i for i in (r["id"] for r in ranked)
-                       if category_of.get(i) == slot and i != lid and i in listings and i not in disliked]
+                       if category_of.get(i) == slot and i != lid and can_fill(i) and i not in disliked]
             return ([i for i in options if i not in used_listings]
                     + [i for i in options if i in used_listings])
 
@@ -331,11 +352,20 @@ def recommend_outfits(args, ctx):
             why += (f". You'd still need {' and '.join(over_budget)}; "
                     f"none found fit the rest of the ${budget:g} budget")
         title = f"Outfit {len(outfits) + 1}" + (f" for {occasion}" if occasion else "")
+        # every listing with its real price and category. pieces found here never appeared
+        # in a search result the model saw, so without this it guesses prices and categories
+        bought = [{"id": i, "title": listings[i]["title"][:80], "price": listings[i]["price"],
+                   "category": category_of.get(i) or "other"} for i in [lid, *extra_ids]]
         outfits.append({"title": title, "closet_item_ids": closet_ids,
-                        "listing_ids": [lid] + extra_ids, "total": total, "why": why + "."})
+                        "listing_ids": [lid] + extra_ids, "listings": bought,
+                        "total": total, "why": why + "."})
 
     state["outfits"] = outfits
-    out = {"outfits": outfits}
+    out = {"outfits": outfits,
+           "prices": "use only the prices and categories in each outfit's listings and its total"}
     if budget is not None:
         out["budget"] = f"${budget:g} for everything bought for one outfit; each total is within it"
+    if any(_is_placeholder(listings[i]) for o in outfits for i in o["listing_ids"]):
+        out["note"] = ("the live catalog was unavailable, so some pieces are placeholder backup data. "
+                       "tell the user")
     return out

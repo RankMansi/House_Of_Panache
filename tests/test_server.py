@@ -136,3 +136,27 @@ def test_an_emptied_budget_box_sent_as_a_string_clears_it(monkeypatch, empty):
     r = client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": empty})
     assert r.status_code == 200
     assert store.load_user("u1")["preferences"] == {"size": "S"}
+
+
+def test_a_size_of_only_spaces_clears_the_saved_size(monkeypatch):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": 40, "size": "S"})
+    assert client.post("/chat", json={"user_id": "u1", "message": "hi", "size": "  "}).status_code == 200
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40}
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "size": " M "})
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "M"}
+
+
+@pytest.mark.parametrize("budget", [0, -10])
+def test_a_budget_of_zero_or_less_is_rejected(monkeypatch, budget):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    r = client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": budget})
+    assert r.status_code == 422
+
+
+def test_the_model_sees_this_messages_form_budget_but_not_an_old_one():
+    store.update_user("u1", lambda r: r["preferences"].update(budget_max=30, size="S"))
+    c = {"user_id": "u1", "state": new_state(), "preferences": {}}
+    assert retrieve_memory({"query": "x"}, c)["preferences"] == {"size": "S"}
+    c = {"user_id": "u1", "state": new_state(), "preferences": {"budget_max": 80}}
+    assert retrieve_memory({"query": "x"}, c)["preferences"] == {"size": "S", "budget_max": 80}

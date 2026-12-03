@@ -106,6 +106,9 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
                     hit_limit = True
                     result = {"error": "tool call limit reached, answer with what you have"}
                 elif used.get(tc.name, 0) >= CALL_LIMITS.get(tc.name, max_tool_calls):
+                    # a blocked call still counts toward the limit, or a model that keeps
+                    # asking would loop forever
+                    calls_made += 1
                     result = {"error": f"{tc.name} already ran {CALL_LIMITS[tc.name]} times for this "
                                        "request. use the listings you have; recommend_outfits finds "
                                        "extras and missing pieces itself"}
@@ -128,7 +131,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     if state["outfits"]:
         _remember_shown(user_id, state)
     return {
-        "reply": _drop_fake_links(reply.content or "", state),
+        "reply": _say_if_placeholder(_drop_fake_links(reply.content or "", state), state),
         "outfits": _outfit_cards(state),
         "listings": list(state["listings"].values()),
         "search_source": state["search_source"],
@@ -158,6 +161,21 @@ def _run_tool(tc, tools, ctx, emit):
         result = {"error": f"{tc.name} failed: {e}"}
     emit({"type": "tool_end", "tool": tc.name, "ok": "error" not in result})
     return result
+
+
+CATALOG_DOWN = ("Our live catalog was unavailable, so these results use placeholder sample data, "
+                "not real listings. Please try again in a bit.")
+
+
+def _say_if_placeholder(text, state):
+    """The prompt asks the model to say when results are backup data, but it doesn't always.
+    If any listing shown is placeholder data and the reply doesn't say so, add it."""
+    shown = list(state["listings"].values())
+    if not any(l.get("source") == "fallback_dataset" for l in shown):
+        return text
+    if re.search(r"\b(catalog|placeholder|backup|sample data)\b", text, re.IGNORECASE):
+        return text
+    return f"{CATALOG_DOWN}\n\n{text}" if text else CATALOG_DOWN
 
 
 def _drop_fake_links(text, state):

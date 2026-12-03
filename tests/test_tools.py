@@ -192,10 +192,10 @@ def test_retrieve_memory_picks_relevant_items_by_embedding(monkeypatch):
     out = retrieve_memory({"query": "something"}, c)
     assert out["closet_items"][0]["item_id"] == "c7" and len(out["closet_items"]) == 6
     assert out["closet_size"] == 8 and len(c["state"]["closet_items"]) == 8
-    # saved for the frontend's form, but neither applied nor shown to the model:
-    # the loop decides this conversation's budget
+    # saved for the frontend's form and shown to the model, since this message sent it.
+    # the loop, not retrieve_memory, sets this conversation's budget
     assert store.load_user("u1")["preferences"] == {"budget_max": 40}
-    assert out["preferences"] == {} and c["state"]["budget_max"] is None
+    assert out["preferences"] == {"budget_max": 40} and c["state"]["budget_max"] is None
 
 
 def test_rank_prefers_style_match_cheap_and_closet_gap():
@@ -547,3 +547,70 @@ def test_feedback_counts_later_in_the_same_request():
 
     outfit = recommend_outfits({"listing_ids": ["top"], "extras": []}, c)["outfits"][0]
     assert "red" not in outfit["listing_ids"] and "blue" in outfit["listing_ids"]
+
+
+def test_things_for_shoes_and_bags_are_not_clothing():
+    for title in ["Left & Right Shoe Stickers", "Shoe Laces 2 pairs", "Shoe Rack Organizer",
+                  "Felt laptop bag", "Vintage dress sewing pattern"]:
+        assert guess_category(title) is None, title
+    assert guess_category("Black lace top") == "top"  # plain lace is still clothing
+    assert guess_category("Lace-up ankle boots") == "shoes"
+
+
+def test_missing_piece_search_skips_shoe_stickers_and_prefers_the_occasion(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [
+        listing("stickers", "Left & Right Shoe Stickers", 4), listing("laces", "Shoe Laces", 5),
+        listing("boots", "Brown ankle boots", 30), listing("heels", "Satin wedding heels", 42)])
+    c = ctx()
+    c["shopping_request"] = "an outfit for a wedding"
+    c["state"].update(budget_max=100, search_source="shopify",
+                      listings={"d": listing("d", "Floral midi dress", 25)})
+    out = recommend_outfits({"occasion": "wedding guest", "extras": []}, c)
+    outfit = out["outfits"][0]
+    assert outfit["listing_ids"] == ["d", "heels"] and outfit["total"] == 67
+    assert set(c["state"]["listings"]) == {"d", "boots", "heels"}
+
+
+def test_placeholder_listings_from_the_main_search_never_fill_a_piece():
+    placeholder = dict(listing("fb-4", "PLACEHOLDER pleated midi skirt", 22), source="fallback_dataset")
+    c = ctx()  # the catalog is offline in tests, so the missing-piece searches fall back too
+    c["state"].update(search_source="shopify",
+                      closet_items={"s": closet_item("s", "shoes", "white sneakers")},
+                      listings={"t": listing("t", "lace cami top", 15), "fb-4": placeholder})
+    rank_products({}, c)
+    out = recommend_outfits({"listing_ids": ["t"], "extras": ["bag"]}, c)
+    outfit = out["outfits"][0]
+    assert outfit["listing_ids"] == ["t"] and "still need bottom" in outfit["why"]
+    assert "note" not in out
+
+
+def test_outfits_list_each_listing_with_its_real_price_and_category(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [listing("shoes", "Green suede shoes", 42)])
+    c = ctx()
+    c["state"].update(search_source="shopify",
+                      closet_items={"j": closet_item("j", "bottom", "flare jeans")},
+                      listings={"t": listing("t", "y2k baby tee", 15)})
+    out = recommend_outfits({"extras": []}, c)
+    assert out["outfits"][0]["listings"] == [
+        {"id": "t", "title": "y2k baby tee", "price": 15, "category": "top"},
+        {"id": "shoes", "title": "Green suede shoes", "price": 42, "category": "shoes"}]
+
+
+def test_missing_piece_search_uses_the_occasion_and_drops_near_free_items(monkeypatch):
+    from agent.tools import search
+    queries = []
+
+    def fake_catalog(query, **kw):
+        queries.append(query)
+        return [listing("cheap", "Ballet flats", 2), listing("heels", "Satin block heels", 38)]
+
+    monkeypatch.setattr(search, "shopify_search", fake_catalog)
+    c = ctx()
+    c["state"].update(search_source="shopify",
+                      style_profile={"tags": ["romantic", "feminine"], "colors": [], "summary": ""},
+                      listings={"d": listing("d", "Floral midi dress", 25)})
+    outfit = recommend_outfits({"occasion": "wedding", "extras": []}, c)["outfits"][0]
+    assert queries == ["wedding shoes"]
+    assert outfit["listing_ids"] == ["d", "heels"]

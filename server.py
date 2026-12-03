@@ -53,6 +53,19 @@ class ChatRequest(BaseModel):
         # an emptied number box often arrives as "" (or spaces). it means "clear the budget"
         return None if isinstance(value, str) and not value.strip() else value
 
+    @field_validator("budget_max")
+    @classmethod
+    def _positive_budget(cls, value):
+        if value is not None and value <= 0:
+            raise ValueError("budget_max must be more than 0, or empty for no budget")
+        return value
+
+    @field_validator("size", mode="before")
+    @classmethod
+    def _clean_size(cls, value):
+        # "  " is an emptied box, same as "": it clears the saved size
+        return value.strip() if isinstance(value, str) else value
+
 
 class FeedbackRequest(BaseModel):
     user_id: str

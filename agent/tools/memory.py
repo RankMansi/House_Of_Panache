@@ -36,7 +36,9 @@ def retrieve_memory(args, ctx):
 
     def save_form(record):
         for key, value in form.items():
-            if value in (None, ""):  # sent empty: the user cleared it
+            if isinstance(value, str):
+                value = value.strip()
+            if value in (None, ""):  # sent empty (or only spaces): the user cleared it
                 record["preferences"].pop(key, None)
             else:
                 record["preferences"][key] = value
@@ -54,9 +56,10 @@ def retrieve_memory(args, ctx):
     relevant = _relevant_items(record["closet"], args.get("query", ""))
     out = {
         "style_profile": state["style_profile"],
-        # a saved budget is from an earlier conversation and may be stale. the
-        # model shouldn't treat it as this conversation's budget, so it isn't shown
-        "preferences": {k: v for k, v in record["preferences"].items() if k != "budget_max"},
+        # a saved budget is from an earlier conversation and may be stale, so it isn't
+        # shown. a budget this message's form sent is this conversation's, so it is
+        "preferences": {k: v for k, v in record["preferences"].items()
+                        if k != "budget_max" or form.get("budget_max") is not None},
         "feedback": [{k: f.get(k) for k in ("rating", "titles", "note")}
                      for f in record["feedback"][-RECENT_FEEDBACK:]],
         "closet_items": [store.public_item(i) for i in relevant],

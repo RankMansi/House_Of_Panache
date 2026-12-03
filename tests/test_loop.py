@@ -416,3 +416,33 @@ def test_made_up_links_are_removed_from_the_reply():
     result = run_agent("tops", "u1", FakeLLM(script), tools=tools)
     assert "example.com/999" not in result["reply"] and "fake.shop" not in result["reply"]
     assert "this top" in result["reply"] and "[the real one](https://example.com/1)" in result["reply"]
+
+
+def test_catalog_down_outfits_say_so_and_use_no_placeholder_fillers():
+    def broken(q, **kw):
+        raise CatalogError("down")
+
+    script = [[("search_products", {"query": "top"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": ["bag", "outerwear"]})], "Here are your outfits!"]
+    result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert result["search_source"] == "fallback_dataset"
+    assert result["outfits"] and all(len(o["listings"]) == 1 for o in result["outfits"])
+    assert result["reply"].startswith("Our live catalog was unavailable")
+
+
+def test_reply_that_already_mentions_the_catalog_is_left_alone():
+    def broken(q, **kw):
+        raise CatalogError("down")
+
+    script = [[("search_products", {"query": "top"})], "The live catalog is down, here's sample data."]
+    result = run_agent("a top under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert result["reply"] == "The live catalog is down, here's sample data."
+
+
+def test_blocked_searches_count_toward_the_tool_call_limit():
+    llm = FakeLLM([[("search_products", {"query": f"q{n}"})] for n in range(100)])
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
+    result = run_agent("dresses under $100", "u1", llm, tools=tools)
+    assert result["hit_tool_limit"] is True
+    # 10 calls ran or were blocked, the 11th hit the limit and the model had to answer
+    assert llm.turn == 10 and len(result["trace"]) == 11

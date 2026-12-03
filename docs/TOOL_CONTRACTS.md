@@ -48,10 +48,10 @@ The registry is `agent/tools/__init__.py`.
 | `analyze_style` | `keywords?: [str]`, `image_id?: str` | `{"style_profile": {...}}` | `style_profile` | `style.py` |
 | `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | `closet.py` |
 | `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...], "note?"}` | `closet_items` | `closet.py` |
-| `retrieve_memory` | `query: str` | `{"style_profile", "preferences" (without the saved budget), "feedback", "closet_items" (most relevant 6), "closet_size", "last_shown_outfits?"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `feedback`, `last_shown`. Saves form values to preferences | `memory.py` |
+| `retrieve_memory` | `query: str` | `{"style_profile", "preferences" (the budget only when this message's form sent one; a budget saved earlier is hidden), "feedback", "closet_items" (most relevant 6), "closet_size", "last_shown_outfits?"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `feedback`, `last_shown`. Saves form values to preferences | `memory.py` |
 | `search_products` | `query: str`, `budget_max?: number` (whole-outfit budget, also the per-item cap), `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
 | `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
-| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras?: ["outerwear" \| "bag" \| "accessory"]` (closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "total", "why"}], "budget?"}` | `outfits` | `ranking.py` |
+| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras: ["outerwear" \| "bag" \| "accessory"]` (required, `[]` for none; closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "listings": [{"id", "title", "price", "category"}], "total", "why"}], "prices", "budget?", "note?"}` (`note` when placeholder data is in an outfit) | `outfits` | `ranking.py` |
 | `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?` (e.g. "Outfit 2"), `note?` | `{"saved": true, "items": [titles], "note?"}` | | `memory.py` |
 
 Why tools pass ids and not whole listings: the full listing (price, link, image) stays in
@@ -81,7 +81,8 @@ Progress events sent to `on_progress` while it runs:
 
 ## How the pieces work
 
-- **Loop limits** (`agent/loop.py`): 10 tool calls per request, then the model must answer.
+- **Loop limits** (`agent/loop.py`): 10 tool calls per request, then the model must answer. A call blocked by a
+  per-tool limit still counts toward the 10.
   `search_products` runs at most twice per request (searches that return an error don't count,
   and `recommend_outfits`' own searches for missing pieces are separate). Within one model step,
   an identical repeated call runs once, and `rank_products` / `recommend_outfits` run at most
@@ -106,7 +107,14 @@ Progress events sent to `on_progress` while it runs:
 - **Outfits**: each top listing gets closet pieces for the slots it's missing (a top needs a
   bottom and shoes, and so on). Among owned pieces for a slot, matching the request or occasion
   increases the score alongside listing and profile matches. If the closet has nothing for a slot we try another listing,
-  and if there's none the `why` text says what's still missing.
+  and if there's none the `why` text says what's still missing. Each outfit lists its listings
+  with their real price and category, because the pieces `recommend_outfits` finds itself never
+  appear in a search result the model saw. Results of the quick search for a missing piece are
+  ordered by how many request, occasion and style words their title shares, then by price.
+  Placeholder backup listings (`source: fallback_dataset`) can lead an outfit but never fill a
+  piece, and if any are shown the reply says the live catalog was unavailable (the loop adds
+  that line if the model left it out). `guess_category` gives no category to things for clothes
+  rather than clothes (shoe stickers, laces, racks, laptop bags, sewing patterns).
 - **Budget**: the budget covers everything bought for one outfit. Closet pieces are free. The
   budget from the form is a hard cap in `search_products` (the model can search lower but not
   higher), so no single item costs more than it. `recommend_outfits` keeps each outfit's total

@@ -34,12 +34,26 @@ NEEDS = {
 }
 
 
+# words that mean the listing is something for clothes, not something to wear:
+# "shoe stickers", "shoe laces", "shoe rack organizer", "laptop bag", "dress pattern".
+# plain "lace" is left out on purpose, a lace top is a top
+_NOT_WORN = {
+    "sticker", "stickers", "decal", "decals", "laces", "shoelace", "shoelaces", "insole", "insoles",
+    "rack", "racks", "organizer", "organiser", "storage", "hanger", "hangers", "polish", "cleaner",
+    "deodorizer", "protector", "shoehorn", "stretcher", "trees", "charms", "pattern", "patterns",
+    "laptop", "diaper", "lunch", "toiletry", "cosmetic", "makeup", "garment", "doll", "keychain",
+    "mannequin",
+}
+
+
 def words(text):
     return re.findall(r"[a-z0-9]+", (text or "").lower())
 
 
 def guess_category(text):
     tokens = set(words(text))
+    if tokens & _NOT_WORN:
+        return None
     for category, vocab in _WORDS:
         if tokens & vocab:
             return category
