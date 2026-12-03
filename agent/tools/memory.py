@@ -116,11 +116,13 @@ def save_feedback(args, ctx):
     if not ids and outfit:
         ids = [i for i in outfit["listing_ids"] if i in listings]
     try:
-        add_feedback(ctx["user_id"], args.get("rating"), ids,
-                     [listings[i]["title"][:80] for i in ids], args.get("outfit_title"), args.get("note"),
-                     closet_item_ids=(outfit or {}).get("closet_item_ids"))
+        entry = add_feedback(ctx["user_id"], args.get("rating"), ids,
+                             [listings[i]["title"][:80] for i in ids], args.get("outfit_title"),
+                             args.get("note"), closet_item_ids=(outfit or {}).get("closet_item_ids"))
     except ValueError as e:
         return {"error": str(e)}
+    # rankings later in this same request use it too ("not outfit 1, show me others")
+    state.setdefault("feedback", []).append(entry)
     out = {"saved": True, "items": [listings[i]["title"][:80] for i in ids]}
     if not ids:
         out["note"] = ("couldn't tell which items this is about, so only the note was saved. "

@@ -529,3 +529,21 @@ def test_outfit_excludes_owned_y2k_trousers_by_style_tag():
 
     assert outfit["closet_item_ids"] == ["straight", "shoe"]
     assert outfit["listing_ids"] == ["j"]
+
+
+def test_feedback_counts_later_in_the_same_request():
+    # "not outfit 1, show me something else": the thumbs down must shape this answer too
+    c = ctx()
+    retrieve_memory({"query": ""}, c)
+    c["state"].update(budget_max=100, listings={
+        "top": listing("top", "y2k baby tee", 20),
+        "red": listing("red", "red mesh cargo pants", 20),
+        "blue": listing("blue", "blue wide leg jeans", 20)})
+    before = {r["id"]: r["score"] for r in rank_products({}, c)["ranked"]}
+
+    assert save_feedback({"rating": "down", "listing_ids": ["red"]}, c)["saved"]
+    after = {r["id"]: r["score"] for r in rank_products({}, c)["ranked"]}
+    assert after["red"] < before["red"]
+
+    outfit = recommend_outfits({"listing_ids": ["top"], "extras": []}, c)["outfits"][0]
+    assert "red" not in outfit["listing_ids"] and "blue" in outfit["listing_ids"]

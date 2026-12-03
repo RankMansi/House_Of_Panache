@@ -127,3 +127,12 @@ def test_feedback_and_delete_everything():
 def test_too_many_images_is_rejected():
     imgs = [{"data": PHOTO}] * 11
     assert client.post("/chat", json={"user_id": "u5", "message": "x", "images": imgs}).status_code == 400
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_an_emptied_budget_box_sent_as_a_string_clears_it(monkeypatch, empty):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": 40, "size": "S"})
+    r = client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": empty})
+    assert r.status_code == 200
+    assert store.load_user("u1")["preferences"] == {"size": "S"}

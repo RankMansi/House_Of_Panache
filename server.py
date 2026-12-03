@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from agent import ai, run_agent, store
 from agent.ai import image_type
@@ -46,6 +46,12 @@ class ChatRequest(BaseModel):
     size: Optional[str] = None
     history: List[Dict] = Field(default_factory=list)   # earlier turns: [{"role": "user", "content": "..."}]
     images: List[Image] = Field(default_factory=list)   # moodboard screenshot or closet photos
+
+    @field_validator("budget_max", mode="before")
+    @classmethod
+    def _empty_budget(cls, value):
+        # an emptied number box often arrives as "" (or spaces). it means "clear the budget"
+        return None if isinstance(value, str) and not value.strip() else value
 
 
 class FeedbackRequest(BaseModel):
