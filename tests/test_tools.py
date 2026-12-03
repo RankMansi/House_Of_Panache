@@ -191,3 +191,66 @@ def test_empty_closet_fills_from_other_listings():
     rank_products({}, c)
     first = recommend_outfits({}, c)["outfits"][0]
     assert set(first["listing_ids"]) == {"t", "j"} and "still need shoes" in first["why"]
+
+
+def test_outfit_prefers_owned_piece_matching_the_current_request():
+    c = ctx()
+    c["state"].update(
+        style_profile={"tags": ["minimalist"], "colors": ["black"], "summary": ""},
+        closet_items={
+            "black": closet_item("black", "bottom", "black trousers", ("minimalist",)),
+            "purple": closet_item("purple", "bottom", "purple trousers", ("statement",), "purple"),
+            "shoe": closet_item("shoe", "shoes", "cream sneakers", color="cream"),
+        },
+        listings={"j": listing("j", "Denim jacket", 30)},
+    )
+    assert recommend_outfits({}, c)["outfits"][0]["closet_item_ids"] == ["black", "shoe"]
+
+    c["shopping_request"] = "Pair the jacket with purple statement trousers."
+    outfit = recommend_outfits({}, c)["outfits"][0]
+    assert outfit["closet_item_ids"] == ["purple", "shoe"]
+    assert "purple trousers" in outfit["why"]
+
+
+def test_rank_excludes_requested_color_even_if_listing_id_is_supplied():
+    request = ctx()
+    request["shopping_request"] = "Find me a jacket, but no purple jackets."
+    request["state"]["listings"] = {
+        "purple": listing("purple", "Purple jacket", 20),
+        "black": listing("black", "Black jacket", 20),
+    }
+    assert [r["id"] for r in rank_products({"listing_ids": ["purple", "black"]}, request)["ranked"]] == ["black"]
+    assert recommend_outfits({"listing_ids": ["purple"]}, request)["outfits"] == []
+
+
+def test_outfit_excludes_purple_trousers_but_can_use_other_purple_pieces():
+    request = ctx()
+    request["shopping_request"] = "Pair the jacket with anything except my purple trousers."
+    request["state"]["listings"] = {"j": listing("j", "Purple denim jacket", 30)}
+    request["state"]["closet_items"] = {
+        "black": closet_item("black", "bottom", "black trousers"),
+        "purple": closet_item("purple", "bottom", "purple trousers", color="purple"),
+        "shoe": closet_item("shoe", "shoes", "purple sneakers", color="purple"),
+    }
+
+    outfit = recommend_outfits({}, request)["outfits"][0]
+
+    assert outfit["closet_item_ids"] == ["black", "shoe"]
+    assert outfit["listing_ids"] == ["j"]
+    assert "purple trousers" not in outfit["why"]
+
+
+def test_outfit_excludes_owned_y2k_trousers_by_style_tag():
+    request = ctx()
+    request["shopping_request"] = "Pair the jacket with anything except my Y2K trousers."
+    request["state"]["listings"] = {"j": listing("j", "Y2K denim jacket", 30)}
+    request["state"]["closet_items"] = {
+        "flare": closet_item("flare", "bottom", "flare trousers", ("y2k",)),
+        "straight": closet_item("straight", "bottom", "straight trousers", ("classic",)),
+        "shoe": closet_item("shoe", "shoes", "platform sneakers", ("y2k",)),
+    }
+
+    outfit = recommend_outfits({}, request)["outfits"][0]
+
+    assert outfit["closet_item_ids"] == ["straight", "shoe"]
+    assert outfit["listing_ids"] == ["j"]

@@ -5,8 +5,10 @@ and the evals can check it. The model's job is to explain the result, not to do 
 """
 from .. import ai
 from .categories import NEEDS, guess_category, item_category, words
+from .exclusions import matches_exclusion, request_exclusions
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
+W_REQUEST = 0.75
 NEUTRALS = {"black", "white", "grey", "gray", "beige", "cream", "navy", "denim", "tan", "brown", "ivory"}
 MAX_OUTFITS = 3
 
@@ -18,37 +20,72 @@ def _profile_words(profile):
     return set(words(text))
 
 
-def _style_scores(listings, profile):
-    """0..1 per listing. Word overlap with the style profile, blended with embedding
-    similarity when the embedding call works."""
-    target = _profile_words(profile)
-    overlap = []
-    for l in listings:
-        hits = target & set(words(l["title"]))
-        overlap.append((min(len(hits) / 2, 1.0), sorted(hits)))
-    if not profile or not listings:
-        return overlap
+def _similarities(titles, references):
+    """Embed both references and the candidate titles in one call."""
+    texts = list(dict.fromkeys(text for text in references if text))
+    if not texts:
+        return {}
     try:
-        profile_text = profile.get("summary") or " ".join(profile.get("tags", []))
-        vecs = ai.embed([profile_text] + [l["title"] for l in listings])
+        vectors = ai.embed(texts + titles)
+        title_vectors = vectors[len(texts):]
+        if len(title_vectors) == len(titles):
+            return {text: [ai.cosine(reference, vector) for vector in title_vectors]
+                    for text, reference in zip(texts, vectors)}
     except Exception:
-        return overlap
-    sims = [ai.cosine(vecs[0], v) for v in vecs[1:]]
-    lo, hi = min(sims), max(sims)
-    blended = []
-    for (kw, hits), sim in zip(overlap, sims):
-        rel = (sim - lo) / (hi - lo) if hi > lo else 0.5  # compare listings with each other
-        blended.append((0.5 * kw + 0.5 * rel, hits))
-    return blended
+        pass  # Keep keyword scoring available when embeddings fail.
+    return {}
+
+
+def _style_scores(listings, profile, request, exclusions):
+    profile = profile or {}
+    profile_words = _profile_words(profile)
+    profile_text = profile.get("summary") or " ".join(sorted(profile_words))
+    excluded_words = {word for attribute, _ in exclusions for word in words(attribute)}
+    request_words = set(words(request)) - excluded_words
+    titles = [listing["title"] for listing in listings]
+    title_words = [set(words(title)) for title in titles]
+    shared_words = set.intersection(*title_words)
+    similarities = _similarities(titles, [profile_text, request])
+    saved_matches = similarities.get(profile_text)
+    request_matches = similarities.get(request)
+    if saved_matches:
+        low, high = min(saved_matches), max(saved_matches)
+        saved_matches = [(match - low) / (high - low) if high > low else 0.5
+                         for match in saved_matches]
+
+    saved_scores, request_scores, hits = [], [], []
+    for index, tokens in enumerate(title_words):
+        saved_hits = profile_words & tokens
+        request_hits = request_words & tokens
+        saved = min(len(saved_hits) / 2, 1.0)
+        current = min(len(request_hits - shared_words) / 2, 1.0)
+        if saved_matches:
+            saved = 0.5 * saved + 0.5 * saved_matches[index]
+        if request_matches:
+            current = 0.5 * current + 0.5 * max(0.0, min(1.0, request_matches[index]))
+        saved_scores.append(saved)
+        request_scores.append(current)
+        hits.append(sorted(saved_hits | request_hits))
+
+    # A request that matches every candidate equally leaves the saved preferences in charge.
+    if len(set(request_scores)) <= 1:
+        return zip(saved_scores, hits)
+    weight = W_REQUEST if profile_text else 1
+    return ((weight * current + (1 - weight) * saved, matched)
+            for current, saved, matched in zip(request_scores, saved_scores, hits))
 
 
 def rank_products(args, ctx):
     state = ctx["state"]
     listings = state["listings"]
-    ids = [i for i in (args.get("listing_ids") or list(listings)) if i in listings]
+    request = ctx.get("shopping_request", "")
+    exclusions = request_exclusions(ctx)
+    ids = [i for i in (args.get("listing_ids") or list(listings))
+           if i in listings and not matches_exclusion(
+               exclusions, listings[i]["title"], guess_category(listings[i]["title"]))]
     if not ids:
         state["ranked"] = []
-        return {"ranked": [], "note": "no listings to rank, call search_products first"}
+        return {"ranked": [], "note": "no eligible listings to rank"}
     chosen = [listings[i] for i in ids]
 
     budget = state.get("budget_max") or max(l["price"] for l in chosen) or 1
@@ -60,7 +97,8 @@ def rank_products(args, ctx):
                 for i in f.get("listing_ids", [])}
 
     ranked = []
-    for l, (style, hits) in zip(chosen, _style_scores(chosen, state.get("style_profile"))):
+    style_scores = _style_scores(chosen, state.get("style_profile"), request, exclusions)
+    for l, (style, hits) in zip(chosen, style_scores):
         category = guess_category(l["title"])
         price = max(0.0, 1 - l["price"] / budget)
         have = owned.get(category, 0)
@@ -85,13 +123,13 @@ def rank_products(args, ctx):
     return {"ranked": ranked[:10]}
 
 
-def _pick(candidates, want_words, used):
-    """Best closet item for a slot: shares style words, prefers neutrals, and we
-    try not to put the same piece in every outfit."""
+def _pick(candidates, want_words, request_words, used):
+    """Choose a slot match using request, pairing, neutral, and reuse signals."""
     best, best_score = None, None
     for item in candidates:
         tags = set(words(" ".join(item.get("style_tags", [])) + " " + item.get("color", "")))
-        score = 2 * len(tags & want_words) + (1 if tags & NEUTRALS else 0) - 1.5 * used.get(item["item_id"], 0)
+        score = (3 * len(tags & request_words) + 2 * len(tags & want_words)
+                 + bool(tags & NEUTRALS) - 1.5 * used.get(item["item_id"], 0))
         if best_score is None or score > best_score:
             best, best_score = item, score
     return best
@@ -99,28 +137,38 @@ def _pick(candidates, want_words, used):
 
 def recommend_outfits(args, ctx):
     state = ctx["state"]
-    listings = state["listings"]
+    request = ctx.get("shopping_request", "")
+    listing_exclusions = request_exclusions(ctx)
+    listings = {i: listing for i, listing in state["listings"].items()
+                if not matches_exclusion(listing_exclusions, listing["title"], guess_category(listing["title"]))}
     ranked = state.get("ranked") or [{"id": i, "category": guess_category(l["title"])}
                                      for i, l in listings.items()]
     category_of = {r["id"]: r.get("category") for r in ranked}
     order = [i for i in (args.get("listing_ids") or [r["id"] for r in ranked]) if i in listings]
     if not order:
         state["outfits"] = []
-        return {"outfits": [], "note": "no listings yet, call search_products first"}
+        return {"outfits": [], "note": "no eligible listings to build outfits from"}
 
+    closet_exclusions = request_exclusions(ctx, owned=True)
     by_category = {}
     for item in state.get("closet_items", {}).values():
-        by_category.setdefault(item_category(item), []).append(item)
+        category = item_category(item)
+        attributes = [item.get("color", ""), *item.get("style_tags", [])]
+        if not any(matches_exclusion(closet_exclusions, attribute, category) for attribute in attributes):
+            by_category.setdefault(category, []).append(item)
     want = _profile_words(state.get("style_profile"))
     occasion = (args.get("occasion") or "").strip()
+    excluded_words = {word for attribute, _ in closet_exclusions for word in words(attribute)}
+    request_words = (set(words(request)) | set(words(occasion))) - excluded_words
 
     outfits, used = [], {}
     for lid in order[:MAX_OUTFITS]:
         listing = listings[lid]
         category = category_of.get(lid) or guess_category(listing["title"]) or "accessory"
         closet_ids, extra_ids, missing, pieces = [], [], [], []
+        pairing_words = want | set(words(listing["title"]))
         for slot in NEEDS[category]:
-            item = _pick(by_category.get(slot, []), want | set(words(listing["title"])), used)
+            item = _pick(by_category.get(slot, []), pairing_words, request_words, used)
             if item:
                 closet_ids.append(item["item_id"])
                 used[item["item_id"]] = used.get(item["item_id"], 0) + 1

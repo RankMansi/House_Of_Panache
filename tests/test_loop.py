@@ -1,4 +1,6 @@
-from agent import run_agent
+import pytest
+
+from agent import ai, run_agent, store
 from agent.llm import DEMO_SCRIPT, FakeLLM
 from agent.tools import TOOLS
 from agent.tools.search import search_products
@@ -34,6 +36,125 @@ def test_budget_and_secondhand_are_enforced_in_code():
     tools = tools_with_search(lambda q, **kw: found)
     result = run_agent("tops", "u1", FakeLLM(DEMO_SCRIPT), tools=tools)
     assert [l["id"] for l in result["listings"]] == ["s1"]
+
+
+@pytest.mark.parametrize("use_embeddings", [True, False])
+def test_current_request_changes_which_eligible_listing_leads(monkeypatch, use_embeddings):
+    neutral_title = "Minimalist black leather jacket"
+    statement_title = "Colorful statement leather jacket"
+    found = [
+        dict(listing(1, 20), title=neutral_title),
+        dict(listing(2, 20), title=statement_title),
+        dict(listing(3, 80), title=statement_title),
+        dict(listing(4, 10, condition=("new",)), title=statement_title),
+    ]
+    store.update_user("u1", lambda record: record.update(
+        style_profile={"tags": ["minimalist"], "colors": ["black"], "summary": "minimalist basics"}))
+
+    colorful = "Find a colorful statement leather jacket"
+    alternate = "Find a bold piece for layering" if use_embeddings else colorful
+    if use_embeddings:
+        def embed(texts):
+            vectors = {
+                alternate: [0.0, 1.0],
+                "Find a jacket": [1.0, 1.0],
+                "minimalist basics": [1.0, 0.0],
+                neutral_title: [1.0, 0.0],
+                statement_title: [0.0, 1.0],
+            }
+            return [vectors[text] for text in texts]
+
+        monkeypatch.setattr(ai, "embed", embed)
+
+    tools = tools_with_search(lambda q, **kw: found)
+    script = [[("search_products", {"query": "jacket", "budget_max": 50})],
+              [("rank_products", {})], [("recommend_outfits", {})], "Here are your picks."]
+
+    for request, first_id in [("Find a jacket", "s1"), (alternate, "s2")]:
+        result = run_agent(request, "u1", FakeLLM(script), tools=tools)
+        assert {item["id"] for item in result["listings"]} == {"s1", "s2"}
+        assert result["outfits"][0]["listings"][0]["id"] == first_id
+
+
+def test_chat_excludes_purple_jackets_from_results_and_outfits():
+    found = [dict(listing(1, 20), title="Purple jacket"),
+             dict(listing(2, 20), title="Black jacket"),
+             dict(listing(3, 20), title="Purple shoes")]
+    script = [[("search_products", {"query": "jacket", "budget_max": 50})],
+              [("rank_products", {"listing_ids": ["s1", "s2"]})],
+              [("recommend_outfits", {"listing_ids": ["s1", "s2"]})], "Here are your picks."]
+    result = run_agent("Find a jacket, but no purple jackets.", "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: found))
+
+    assert [item["id"] for item in result["listings"]] == ["s2", "s3"]
+    assert [item["id"] for item in result["outfits"][0]["listings"]] == ["s2"]
+
+
+@pytest.mark.parametrize(("style", "title_style"), [
+    ("minimalist", "Minimalist"),
+    ("quiet luxury", "Quiet-Luxury"),
+])
+def test_chat_excludes_jackets_with_requested_style(style, title_style):
+    found = [dict(listing(1, 20), title=f"{title_style} jacket"),
+             dict(listing(2, 20), title="Denim jacket"),
+             dict(listing(3, 20), title=f"{title_style} shoes")]
+    script = [[("search_products", {"query": "jacket", "budget_max": 50})],
+              [("rank_products", {"listing_ids": ["s1", "s2"]})],
+              [("recommend_outfits", {"listing_ids": ["s1", "s2"]})], "Here are your picks."]
+    result = run_agent(f"Find a jacket, but no {style} jackets.", "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: found))
+
+    assert [item["id"] for item in result["listings"]] == ["s2", "s3"]
+    assert result["outfits"][0]["listings"][0]["id"] == "s2"
+
+
+@pytest.mark.parametrize(("request_text", "titles", "visible"), [
+    ("No minimalist jackets.", ["Minimalist jacket"], []),
+    ("No red or blue jackets.", ["Red jacket", "Blue jacket", "Black jacket"], ["s3"]),
+    ("No purple or minimalist jackets.", ["Purple jacket", "Minimalist jacket", "Denim jacket"], ["s3"]),
+    ("Anything but purple.", ["Purple jacket", "Black jacket"], ["s2"]),
+    ("I don’t want a minimalist jacket.", ["Minimalist jacket", "Denim jacket"], ["s2"]),
+    ("I do not want an oversized jacket.", ["Oversized jacket", "Denim jacket"], ["s2"]),
+    ("Find a jacket that isn’t oversized.", ["Oversized jacket", "Denim jacket"], ["s2"]),
+    ("No early-2000s-style jackets.", ["Y2K jacket", "Denim jacket"], ["s2"]),
+    ("No Y2K jackets.", ["Early 2000s jacket", "Denim jacket"], ["s2"]),
+    ("No purple jackets, but purple shoes are fine.", ["Purple jacket", "Purple shoes"], ["s2"]),
+])
+def test_outfit_cards_respect_explicit_exclusions(request_text, titles, visible):
+    found = [dict(listing(i, 20), title=title) for i, title in enumerate(titles, start=1)]
+    script = [[("search_products", {"query": "jacket", "budget_max": 50})],
+              [("rank_products", {})], [("recommend_outfits", {})], "Here are the results."]
+    result = run_agent(request_text, "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: found))
+
+    assert [item["id"] for item in result["listings"]] == visible
+    assert {item["id"] for outfit in result["outfits"] for item in outfit["listings"]} == set(visible)
+
+
+def test_follow_up_keeps_exclusion_until_user_allows_it():
+    found = [dict(listing(1, 20), title="Purple jacket"), dict(listing(2, 20), title="Black jacket")]
+    history = [{"role": "user", "content": "No purple jackets."},
+               {"role": "assistant", "content": "I’ll skip purple jackets."}]
+    script = [[("search_products", {"query": "jacket", "budget_max": 25})],
+              [("rank_products", {})], [("recommend_outfits", {})], "Here are the results."]
+    tools = tools_with_search(lambda q, **kw: found)
+    cheaper = run_agent("Show me cheaper options.", "u1", FakeLLM(script), history=history, tools=tools)
+    assert [item["id"] for item in cheaper["listings"]] == ["s2"]
+    assert cheaper["outfits"][0]["listings"][0]["id"] == "s2"
+
+    history.append({"role": "user", "content": "Show me cheaper options."})
+    allowed = run_agent("Actually, purple is fine.", "u1", FakeLLM(script), history=history, tools=tools)
+    assert [item["id"] for item in allowed["listings"]] == ["s1", "s2"]
+    assert allowed["outfits"][0]["listings"][0]["id"] == "s1"
+
+
+def test_search_distinguishes_unknown_style_from_known_exclusion():
+    found = [dict(listing(1, 20), title="Oversized jacket"), dict(listing(2, 20), title="Wool jacket")]
+    context = {"shopping_request": "No oversized jackets.", "state": {"listings": {}}}
+    result = search_products({"query": "jacket"}, context, _search=lambda q, **kw: found)
+
+    assert [item["id"] for item in result["listings"]] == ["s2"]
+    assert "unverified" in result["note"]
 
 
 def test_retries_once_then_uses_fallback():
