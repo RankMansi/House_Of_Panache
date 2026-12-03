@@ -10,6 +10,9 @@ from .search import search_products
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
 W_REQUEST = 0.75
+W_FEEDBACK = 0.3   # liked-minus-disliked similarity, so roughly +/-0.15 for a close match
+RECENT_FEEDBACK = 20
+SIMILAR = 0.5      # similarity at which a reason says "like something you liked"
 NEUTRALS = {"black", "white", "grey", "gray", "beige", "cream", "navy", "denim", "tan", "brown", "ivory"}
 MAX_OUTFITS = 3
 # finishing pieces the model can ask for when they suit the occasion. never required
@@ -71,7 +74,9 @@ def _similarities(titles, references):
     return {}
 
 
-def _style_scores(listings, profile, request, exclusions):
+def _style_scores(listings, profile, request, exclusions, feedback_refs=()):
+    """Returns ((score, matched words) per listing, similarities by reference text).
+    feedback_refs are embedded in the same call so feedback costs no extra request."""
     profile = profile or {}
     profile_words = _profile_words(profile)
     profile_text = profile.get("summary") or " ".join(sorted(profile_words))
@@ -80,7 +85,7 @@ def _style_scores(listings, profile, request, exclusions):
     titles = [listing["title"] for listing in listings]
     title_words = [set(words(title)) for title in titles]
     shared_words = set.intersection(*title_words)
-    similarities = _similarities(titles, [profile_text, request])
+    similarities = _similarities(titles, [profile_text, request, *feedback_refs])
     saved_matches = similarities.get(profile_text)
     request_matches = similarities.get(request)
     if saved_matches:
@@ -104,10 +109,38 @@ def _style_scores(listings, profile, request, exclusions):
 
     # A request that matches every candidate equally leaves the saved preferences in charge.
     if len(set(request_scores)) <= 1:
-        return zip(saved_scores, hits)
+        return list(zip(saved_scores, hits)), similarities
     weight = W_REQUEST if profile_text else 1
-    return ((weight * current + (1 - weight) * saved, matched)
-            for current, saved, matched in zip(request_scores, saved_scores, hits))
+    return [(weight * current + (1 - weight) * saved, matched)
+            for current, saved, matched in zip(request_scores, saved_scores, hits)], similarities
+
+
+def _content_words(text):
+    return {w for w in words(text) if len(w) > 2 and not w.isdigit()}
+
+
+def _closest(index, title, refs, similarities):
+    """How close a listing is to the nearest of refs (0..1), and which ref that is.
+    Embedding similarity when available, otherwise shared words."""
+    best, which = 0.0, None
+    for ref in refs:
+        if ref in similarities:
+            score = similarities[ref][index]
+        else:
+            a, b = _content_words(title), _content_words(ref)
+            score = len(a & b) / len(a | b) if a | b else 0.0
+        if score > best:
+            best, which = score, ref
+    return best, which
+
+
+def _feedback_refs(feedback):
+    """Titles from recent thumbs up and thumbs down, newest last."""
+    liked, disliked = [], []
+    for entry in feedback[-RECENT_FEEDBACK:]:
+        bucket = liked if entry.get("rating") == "up" else disliked
+        bucket.extend(t for t in entry.get("titles") or [] if t)
+    return list(dict.fromkeys(liked)), list(dict.fromkeys(disliked))
 
 
 def rank_products(args, ctx):
@@ -130,10 +163,12 @@ def rank_products(args, ctx):
         owned[c] = owned.get(c, 0) + 1
     disliked = {i for f in state.get("feedback", []) if f.get("rating") == "down"
                 for i in f.get("listing_ids", [])}
+    liked_refs, disliked_refs = _feedback_refs(state.get("feedback", []))
 
     ranked = []
-    style_scores = _style_scores(chosen, state.get("style_profile"), request, exclusions)
-    for l, (style, hits) in zip(chosen, style_scores):
+    style_scores, similarities = _style_scores(chosen, state.get("style_profile"), request, exclusions,
+                                               liked_refs + disliked_refs)
+    for index, (l, (style, hits)) in enumerate(zip(chosen, style_scores)):
         category = guess_category(l["title"])
         price = max(0.0, 1 - l["price"] / budget)
         have = owned.get(category, 0)
@@ -147,6 +182,14 @@ def rank_products(args, ctx):
         reasons.append(f"${l['price']:.0f} of ${budget:.0f} budget")
         if category and have == 0:
             reasons.append(f"no {category} in the closet yet")
+        # items like ones the user liked move up, like ones they disliked move down
+        like, like_ref = _closest(index, l["title"], liked_refs, similarities)
+        dislike, dislike_ref = _closest(index, l["title"], disliked_refs, similarities)
+        score += W_FEEDBACK * (like - dislike)
+        if like >= SIMILAR and like > dislike:
+            reasons.append(f"similar to something they liked ({like_ref[:40]})")
+        elif dislike >= SIMILAR and dislike > like:
+            reasons.append(f"similar to something they disliked ({dislike_ref[:40]})")
         if l["id"] in disliked:
             score -= 0.3
             reasons.append("user disliked this one before")
@@ -223,6 +266,10 @@ def recommend_outfits(args, ctx):
     excluded_words = {word for attribute, _ in closet_exclusions for word in words(attribute)}
     request_words = (set(words(request)) | set(words(occasion))) - excluded_words
 
+    # items the user turned down: never used to fill a piece. (they can still lead an
+    # outfit if the model picks them, after rank_products has scored them down)
+    disliked = {i for f in state.get("feedback", []) if f.get("rating") == "down"
+                for i in f.get("listing_ids", [])}
     outfits, used, used_listings = [], {}, set()
     for lid in order[:MAX_OUTFITS]:
         listing = listings[lid]
@@ -238,7 +285,7 @@ def recommend_outfits(args, ctx):
             # other listings for this slot, best ranked first, preferring ones that
             # aren't already in an earlier outfit
             options = [i for i in (r["id"] for r in ranked)
-                       if category_of.get(i) == slot and i != lid and i in listings]
+                       if category_of.get(i) == slot and i != lid and i in listings and i not in disliked]
             return ([i for i in options if i not in used_listings]
                     + [i for i in options if i in used_listings])
 

@@ -99,8 +99,10 @@ TOOL_SCHEMAS = [
         "Only call this when the user says they like or dislike something.",
         {
             "rating": {"type": "string", "enum": ["up", "down"]},
-            "listing_ids": {"type": "array", "items": {"type": "string"}},
-            "outfit_title": {"type": "string"},
+            "listing_ids": {"type": "array", "items": {"type": "string"},
+                            "description": "the listings they mean, from this answer or last_shown_outfits"},
+            "outfit_title": {"type": "string",
+                             "description": "e.g. 'Outfit 2'. its items are looked up when listing_ids is empty"},
             "note": {"type": "string", "description": "what they said, in a few words"},
         },
         ["rating"],

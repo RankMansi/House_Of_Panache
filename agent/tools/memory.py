@@ -1,5 +1,6 @@
 """retrieve_memory loads what we know about the user. save_feedback records a
 thumbs up / thumbs down so later rankings can use it."""
+import re
 import time
 
 from .. import ai, store
@@ -48,9 +49,10 @@ def retrieve_memory(args, ctx):
     # the model only gets the most relevant few
     state["closet_items"] = {i["item_id"]: store.public_item(i) for i in record["closet"]}
     state["feedback"] = record["feedback"]
+    state["last_shown"] = record.get("last_shown")
 
     relevant = _relevant_items(record["closet"], args.get("query", ""))
-    return {
+    out = {
         "style_profile": state["style_profile"],
         # a saved budget is from an earlier conversation and may be stale. the
         # model shouldn't treat it as this conversation's budget, so it isn't shown
@@ -60,13 +62,25 @@ def retrieve_memory(args, ctx):
         "closet_items": [store.public_item(i) for i in relevant],
         "closet_size": len(record["closet"]),
     }
+    shown = state["last_shown"]
+    if shown:  # so the model can pass these titles or ids to save_feedback
+        out["last_shown_outfits"] = [
+            {"title": o["title"],
+             "listings": [{"id": i, "title": shown["listings"][i]["title"][:80]}
+                          for i in o["listing_ids"] if i in shown["listings"]],
+             "closet_item_ids": o.get("closet_item_ids") or []}
+            for o in shown["outfits"]]
+    return out
 
 
-def add_feedback(user_id, rating, listing_ids=None, titles=None, outfit_title=None, note=None):
+def add_feedback(user_id, rating, listing_ids=None, titles=None, outfit_title=None, note=None,
+                 closet_item_ids=None):
     if rating not in ("up", "down"):
         raise ValueError("rating must be 'up' or 'down'")
     entry = {"rating": rating, "listing_ids": list(listing_ids or []), "titles": list(titles or []),
              "outfit_title": outfit_title, "note": (note or "")[:300], "at": int(time.time())}
+    if closet_item_ids:
+        entry["closet_item_ids"] = list(closet_item_ids)
 
     def change(record):
         record["feedback"].append(entry)
@@ -76,12 +90,39 @@ def add_feedback(user_id, rating, listing_ids=None, titles=None, outfit_title=No
     return entry
 
 
+def _find_outfit(title, outfits):
+    """Match "Outfit 2" or "outfit 2 for brunch" to a shown outfit: exact title first,
+    then by number."""
+    if not title:
+        return None
+    wanted = title.strip().lower()
+    exact = next((o for o in outfits if (o.get("title") or "").lower() == wanted), None)
+    number = re.search(r"\d+", wanted)
+    if exact or not number:
+        return exact
+    return next((o for o in outfits
+                 if re.match(rf"outfit {number.group(0)}\b", (o.get("title") or "").lower())), None)
+
+
 def save_feedback(args, ctx):
-    listings = ctx["state"].get("listings", {})
+    """Feedback can be about this answer or the previous one: each message is a new
+    request, so items shown last time come from last_shown."""
+    state = ctx["state"]
+    shown = state.get("last_shown") or {}
+    listings = {**shown.get("listings", {}), **state.get("listings", {})}
+    outfit = (_find_outfit(args.get("outfit_title"), shown.get("outfits", []))
+              or _find_outfit(args.get("outfit_title"), state.get("outfits", [])))
     ids = [i for i in (args.get("listing_ids") or []) if i in listings]
+    if not ids and outfit:
+        ids = [i for i in outfit["listing_ids"] if i in listings]
     try:
         add_feedback(ctx["user_id"], args.get("rating"), ids,
-                     [listings[i]["title"][:80] for i in ids], args.get("outfit_title"), args.get("note"))
+                     [listings[i]["title"][:80] for i in ids], args.get("outfit_title"), args.get("note"),
+                     closet_item_ids=(outfit or {}).get("closet_item_ids"))
     except ValueError as e:
         return {"error": str(e)}
-    return {"saved": True}
+    out = {"saved": True, "items": [listings[i]["title"][:80] for i in ids]}
+    if not ids:
+        out["note"] = ("couldn't tell which items this is about, so only the note was saved. "
+                       "pass an outfit_title or listing_ids from last_shown_outfits")
+    return out

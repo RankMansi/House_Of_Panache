@@ -2,7 +2,9 @@
 results back, repeat until it answers or hits the tool call limit."""
 import json
 import re
+import time
 
+from . import store
 from .llm import ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
@@ -123,6 +125,8 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
 
     emit({"type": "done"})
     state = ctx["state"]
+    if state["outfits"]:
+        _remember_shown(user_id, state)
     return {
         "reply": _drop_fake_links(reply.content or "", state),
         "outfits": _outfit_cards(state),
@@ -131,6 +135,16 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         "trace": trace,
         "hit_tool_limit": hit_limit,
     }
+
+
+def _remember_shown(user_id, state):
+    """Save this answer's outfits so the next message can give feedback on them. Each
+    request starts empty, so without this the items are gone by then."""
+    outfits = [{k: o.get(k) for k in ("title", "listing_ids", "closet_item_ids")} for o in state["outfits"]]
+    ids = {i for o in outfits for i in o["listing_ids"]}
+    shown = {"at": int(time.time()), "outfits": outfits,
+             "listings": {i: l for i, l in state["listings"].items() if i in ids}}
+    store.update_user(user_id, lambda record: record.update(last_shown=shown))
 
 
 def _run_tool(tc, tools, ctx, emit):

@@ -334,6 +334,52 @@ def test_a_search_that_errors_does_not_use_up_the_limit():
     assert [t["ok"] for t in result["trace"] if t["tool"] == "search_products"] == [False, True, True, False]
 
 
+def test_feedback_on_the_last_answer_finds_its_items_and_changes_later_ranking():
+    def shown(i, title, price):
+        return dict(listing(i, price), id=f"s{i}", title=title)
+
+    first = [shown(1, "Wool trench coat", 40), shown(2, "Floral slip dress", 30)]
+    tools = tools_with_search(lambda q, **kw: first)
+    store.update_user("u1", lambda r: r["closet"].append(
+        {"item_id": "c1", "category": "shoes", "type": "boots", "color": "black",
+         "style_tags": [], "description": "black boots", "embedding": None}))
+    script = [[("search_products", {"query": "coat"})], [("rank_products", {})],
+              [("recommend_outfits", {"listing_ids": ["s1", "s2"], "extras": []})], "Here are two outfits."]
+    result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools)
+    assert [o["title"] for o in result["outfits"]] == ["Outfit 1", "Outfit 2"]
+
+    # next message: a new request, so the coat is no longer in this request's listings
+    history = [{"role": "user", "content": "an outfit under $100"},
+               {"role": "assistant", "content": result["reply"]}]
+    memory = []
+    tools = dict(TOOLS)
+    tools["retrieve_memory"] = lambda args, ctx: memory.append(TOOLS["retrieve_memory"](args, ctx)) or memory[-1]
+    script = [[("save_feedback", {"rating": "down", "outfit_title": "outfit 1", "note": "too formal"})], "Noted!"]
+    run_agent("I don't like outfit 1, too formal", "u1", FakeLLM(script), tools=tools, history=history)
+
+    assert [o["title"] for o in memory[0]["last_shown_outfits"]] == ["Outfit 1", "Outfit 2"]
+    saved = store.load_user("u1")["feedback"][-1]
+    assert saved["listing_ids"] == ["s1"] and saved["titles"] == ["Wool trench coat"]
+    assert saved["closet_item_ids"] == ["c1"] and saved["note"] == "too formal"
+
+    # later, a similar coat ranks below an otherwise equal pick
+    later = [shown(7, "Long wool trench coat", 40), shown(8, "Cropped denim jacket", 40)]
+    tools = tools_with_search(lambda q, **kw: later)
+    script = [[("search_products", {"query": "jacket"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": []})], "Here you go."]
+    result = run_agent("some outerwear under $100", "u1", FakeLLM(script), tools=tools)
+    assert [o["listings"][0]["id"] for o in result["outfits"]] == ["s8", "s7"]
+
+
+def test_feedback_that_matches_nothing_says_so():
+    script = [[("save_feedback", {"rating": "up", "outfit_title": "Outfit 9"})], "ok"]
+    tools = dict(TOOLS)
+    results = []
+    tools["save_feedback"] = lambda args, ctx: results.append(TOOLS["save_feedback"](args, ctx)) or results[-1]
+    run_agent("loved outfit 9", "u1", FakeLLM(script), tools=tools)
+    assert results[0]["saved"] and results[0]["items"] == [] and "couldn't tell" in results[0]["note"]
+
+
 def test_tool_call_limit_stops_the_loop():
     endless = [[("retrieve_memory", {"query": "x"})]] * 50
     result = run_agent("loop forever", "u1", FakeLLM(endless), max_tool_calls=3)

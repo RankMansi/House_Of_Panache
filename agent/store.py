@@ -26,7 +26,9 @@ def _user_dir(user_id):
 
 
 def _empty():
-    return {"style_profile": None, "preferences": {}, "feedback": [], "closet": []}
+    # last_shown: the outfits from the latest answer, so feedback on them in the next
+    # message ("I don't like outfit 2") can find the items
+    return {"style_profile": None, "preferences": {}, "feedback": [], "closet": [], "last_shown": None}
 
 
 def load_user(user_id):

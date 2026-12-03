@@ -48,11 +48,11 @@ The registry is `agent/tools/__init__.py`.
 | `analyze_style` | `keywords?: [str]`, `image_id?: str` | `{"style_profile": {...}}` | `style_profile` | `style.py` |
 | `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | `closet.py` |
 | `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...], "note?"}` | `closet_items` | `closet.py` |
-| `retrieve_memory` | `query: str` | `{"style_profile", "preferences" (without the saved budget), "feedback", "closet_items" (most relevant 6), "closet_size"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `feedback`. Saves form values to preferences | `memory.py` |
+| `retrieve_memory` | `query: str` | `{"style_profile", "preferences" (without the saved budget), "feedback", "closet_items" (most relevant 6), "closet_size", "last_shown_outfits?"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `feedback`, `last_shown`. Saves form values to preferences | `memory.py` |
 | `search_products` | `query: str`, `budget_max?: number` (whole-outfit budget, also the per-item cap), `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
 | `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
 | `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras?: ["outerwear" \| "bag" \| "accessory"]` (closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "total", "why"}], "budget?"}` | `outfits` | `ranking.py` |
-| `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?`, `note?` | `{"saved": true}` | | `memory.py` |
+| `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?` (e.g. "Outfit 2"), `note?` | `{"saved": true, "items": [titles], "note?"}` | | `memory.py` |
 
 Why tools pass ids and not whole listings: the full listing (price, link, image) stays in
 `ctx["state"]["listings"]`, and the final outfit cards are built from that. The model never
@@ -87,7 +87,10 @@ Progress events sent to `on_progress` while it runs:
   an identical repeated call runs once, and `rank_products` / `recommend_outfits` run at most
   once; the copies get the first result without counting toward any limit.
 - **Store** (`agent/store.py`): one folder per user in `data/users/` with a `record.json`
-  (style profile, preferences, feedback, closet) and the closet photos. Not committed to git.
+  (style profile, preferences, feedback, closet, last_shown) and the closet photos. Not committed
+  to git. `last_shown` holds the outfits and their listings from the latest answer that had
+  outfits, because each message is a new request: feedback in the next message ("I don't like
+  outfit 2") resolves against it, and the feedback entry keeps the listing titles and closet ids.
 - **Vision and embeddings** (`agent/ai.py`): `analyze_style` and `analyze_closet` ask the vision
   model for JSON. `save_closet` stores an embedding per item. `retrieve_memory` embeds the request
   and returns the 6 closest closet items (all of them if the closet has 6 or fewer).
@@ -95,7 +98,11 @@ Progress events sent to `on_progress` while it runs:
   based on the current user message and saved profile using word overlap and embedding similarity.
   When the current message differentiates candidates, it gets 75% of the style component if a
   saved profile exists. Word overlap works during embedding outages. Closet gap is 1 if the user
-  owns nothing in that category. A listing the user thumbs-downed before loses 0.3.
+  owns nothing in that category. Feedback adds `0.3 * (similarity to the closest liked title -
+  similarity to the closest disliked title)`, from the last 20 feedback entries, using the same
+  embedding call as style match (word overlap if embeddings fail). So a new listing like one
+  the user liked moves up even though secondhand items rarely reappear. The exact listing the
+  user thumbs-downed before also loses 0.3.
 - **Outfits**: each top listing gets closet pieces for the slots it's missing (a top needs a
   bottom and shoes, and so on). Among owned pieces for a slot, matching the request or occasion
   increases the score alongside listing and profile matches. If the closet has nothing for a slot we try another listing,

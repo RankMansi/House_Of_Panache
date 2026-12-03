@@ -220,10 +220,62 @@ def test_disliked_listing_drops(monkeypatch):
     c["state"].update(budget_max=50, listings={"a": listing("a", "y2k tee", 20),
                                                 "b": listing("b", "y2k tee", 21)},
                       style_profile={"tags": ["y2k"], "colors": [], "summary": ""})
-    assert save_feedback({"rating": "down", "listing_ids": ["a"], "note": "too short"}, c) == {"saved": True}
+    assert save_feedback({"rating": "down", "listing_ids": ["a"], "note": "too short"}, c) == {
+        "saved": True, "items": ["y2k tee"]}
     c["state"]["feedback"] = store.load_user("u1")["feedback"]
     assert rank_products({}, c)["ranked"][0]["id"] == "b"
     assert "error" in save_feedback({"rating": "meh"}, c)
+
+
+def feedback_ctx(*entries):
+    c = ctx()
+    c["state"].update(budget_max=50, feedback=list(entries), listings={
+        "moto": listing("moto", "Black leather moto jacket", 30),
+        "neon": listing("neon", "Neon green windbreaker", 30),
+        "plain": listing("plain", "Grey wool coat", 30)})
+    return c
+
+
+def test_items_like_ones_liked_or_disliked_move_without_embeddings():
+    c = feedback_ctx({"rating": "up", "listing_ids": ["old1"], "titles": ["Vintage black leather moto jacket"]},
+                     {"rating": "down", "listing_ids": ["old2"], "titles": ["Neon green windbreaker size M"]})
+    ranked = {r["id"]: r for r in rank_products({}, c)["ranked"]}
+    assert ranked["moto"]["score"] > ranked["plain"]["score"] > ranked["neon"]["score"]
+    assert "similar to something they liked" in ranked["moto"]["reason"]
+    assert "similar to something they disliked" in ranked["neon"]["reason"]
+
+
+def test_items_like_ones_liked_or_disliked_move_with_embeddings(monkeypatch):
+    vectors = {"Edgy biker jacket": [1.0, 0.0, 0.0], "Highlighter yellow anorak": [0.0, 1.0, 0.0],
+               "Black leather moto jacket": [0.9, 0.1, 0.0], "Neon green windbreaker": [0.1, 0.9, 0.0],
+               "Grey wool coat": [0.0, 0.0, 1.0]}
+    monkeypatch.setattr(ai, "embed", lambda texts: [vectors.get(t, [0.0, 0.0, 1.0]) for t in texts])
+    # no shared words with the listings: only meaning connects them
+    c = feedback_ctx({"rating": "up", "titles": ["Edgy biker jacket"]},
+                     {"rating": "down", "titles": ["Highlighter yellow anorak"]})
+    ranked = {r["id"]: r for r in rank_products({}, c)["ranked"]}
+    assert ranked["moto"]["score"] > ranked["plain"]["score"] > ranked["neon"]["score"]
+
+
+def test_disliked_item_never_fills_a_piece(monkeypatch):
+    from agent.tools import search
+    # the quick shoe search finds the same shoes the user turned down last time
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [
+        listing("green", "Green kitty cafe shoes", 20), listing("boots", "Brown ankle boots", 35)])
+    c = ctx()
+    c["state"].update(
+        search_source="shopify",
+        feedback=[{"rating": "down", "listing_ids": ["green"], "titles": ["Green kitty cafe shoes"]}],
+        closet_items={"j": closet_item("j", "bottom", "flare jeans")},
+        listings={"t": listing("t", "Flannel shirt", 25)})
+    rank_products({}, c)
+    outfit = recommend_outfits({"extras": []}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["t", "boots"]
+
+
+def test_no_feedback_leaves_scores_alone():
+    scores = {r["score"] for r in rank_products({}, feedback_ctx())["ranked"]}
+    assert len(scores) == 1  # same price, all outerwear: nothing to tell them apart
 
 
 def test_outfits_use_closet_pieces_and_say_what_is_missing():
