@@ -37,13 +37,17 @@ Response:
               "listings": [{"id": "...", "title": "...", "price": 24.49, "currency": "USD",
                             "image_url": "https://...", "url": "https://store.com/...",
                             "seller": "Ragstock", "condition": ["secondhand"],
-                            "available": true, "source": "shopify"}]}],
+                            "available": true, "source": "shopify"}],
+              "total_price": 24.49, "budget_max": 50}],
  "listings": [...],
  "search_source": "shopify | fallback_dataset | null",
  "trace": [{"tool": "retrieve_memory", "args": {...}, "ok": true}],
  "hit_tool_limit": false,
  "closet": [{"item_id": "...", "...": "...", "photo_url": "/closet/mansi-test/c1a2b3c4/photo"}]}
 ```
+
+`budget_max` is the budget for one whole outfit, not per item. `total_price` is what the
+listings in that outfit add up to (closet pieces are free) and stays within `budget_max`.
 
 `outfits` can be empty (for example when the agent asks a follow-up question). Then just
 show `reply`. Prices and links in the cards come straight from the search results, not from

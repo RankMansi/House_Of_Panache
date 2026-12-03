@@ -58,7 +58,8 @@ TOOL_SCHEMAS = [
         "Search live secondhand listings. Budget and secondhand are enforced in code.",
         {
             "query": {"type": "string", "description": "style description, e.g. 'y2k denim jacket'"},
-            "budget_max": {"type": "number", "description": "max price per item in USD"},
+            "budget_max": {"type": "number", "description": "the user's budget in USD for one whole outfit "
+                           "(everything they would buy for it). only pass a budget the user gave"},
             "image_id": {"type": "string", "description": "optional inspiration photo to search by"},
             "limit": {"type": "integer", "description": "how many listings, default 10"},
         },

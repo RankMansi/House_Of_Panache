@@ -47,9 +47,9 @@ The registry is `agent/tools/__init__.py`.
 | `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | `closet.py` |
 | `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...], "note?"}` | `closet_items` | `closet.py` |
 | `retrieve_memory` | `query: str` | `{"style_profile", "preferences", "feedback", "closet_items" (most relevant 6), "closet_size"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `budget_max`, `feedback` | `memory.py` |
-| `search_products` | `query: str`, `budget_max?: number`, `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
+| `search_products` | `query: str`, `budget_max?: number` (whole-outfit budget, also the per-item cap), `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
 | `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
-| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras?: ["outerwear" \| "bag" \| "accessory"]` (closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "why"}]}` | `outfits` | `ranking.py` |
+| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras?: ["outerwear" \| "bag" \| "accessory"]` (closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "total", "why"}], "budget?"}` | `outfits` | `ranking.py` |
 | `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?`, `note?` | `{"saved": true}` | | `memory.py` |
 
 Why tools pass ids and not whole listings: the full listing (price, link, image) stays in
@@ -93,8 +93,15 @@ Progress events sent to `on_progress` while it runs:
   bottom and shoes, and so on). Among owned pieces for a slot, matching the request or occasion
   increases the score alongside listing and profile matches. If the closet has nothing for a slot we try another listing,
   and if there's none the `why` text says what's still missing.
-- **Budget**: the budget from the form is a hard cap in `search_products`. The model can
-  search lower but not higher.
+- **Budget**: the budget covers everything bought for one outfit. Closet pieces are free. The
+  budget from the form is a hard cap in `search_products` (the model can search lower but not
+  higher), so no single item costs more than it. `recommend_outfits` keeps each outfit's total
+  within it: required pieces first, each leaving enough for the cheapest option of the ones
+  after it, then extras with what's left. A required piece that can't fit is reported in `why`.
+  Searches for missing pieces are capped at the budget minus the cheapest main piece.
+  A `budget_max` from the model only counts if the user wrote that number. With no budget
+  known, `search_products` doesn't search and returns an error telling the model to ask,
+  unless the user said budget doesn't matter or the assistant already asked earlier in the chat.
 - **Color and style exclusions**: requests such as “no red or blue jackets” filter matching listing
   titles and known closet attributes. “Except my Y2K trousers” applies only to owned pieces.
   The filter recognizes “early 2000s” and “early 2000s style” as aliases for Y2K. It carries

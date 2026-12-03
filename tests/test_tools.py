@@ -16,7 +16,9 @@ PHOTO = base64.b64encode(b"\xff\xd8\xff fake jpeg").decode()
 
 
 def ctx(user="u1", uploads=None, prefs=None):
-    return {"user_id": user, "uploads": uploads or {}, "state": new_state(), "preferences": prefs or {}}
+    # the main search already ran, so the budget question is settled
+    return {"user_id": user, "uploads": uploads or {}, "state": new_state(), "preferences": prefs or {},
+            "asked_budget": True}
 
 
 def listing(i, title, price):
@@ -301,8 +303,9 @@ def test_extras_nobody_covers_are_searched_for(monkeypatch):
     rank_products({}, c)
     outfit = recommend_outfits({"extras": ["bag"]}, c)["outfits"][0]
 
-    assert queries == [("romantic vintage bag", 50)]
-    assert outfit["listing_ids"] == ["t", "tote"]
+    assert queries == [("romantic vintage bag", 35)]  # $50 budget minus the $15 top
+    assert c["state"]["budget_max"] == 50  # the lower cap is for that search only
+    assert outfit["listing_ids"] == ["t", "tote"] and outfit["total"] == 33
     # off-category and over-budget results don't stick around for the frontend
     assert set(c["state"]["listings"]) == {"t", "tote"}
     assert c["state"]["search_source"] == "shopify"
@@ -314,7 +317,9 @@ def test_missing_shoes_are_searched_for_instead_of_left_out(monkeypatch):
 
     def fake_catalog(query, **kw):
         queries.append(query)
-        return [listing("boots", "Brown ankle boots", 30)] if "shoes" in query else []
+        if "shoes" not in query:
+            return []
+        return [listing("pumps", "Designer lace pumps", 175), listing("boots", "Brown ankle boots", 30)]
 
     monkeypatch.setattr(search, "shopify_search", fake_catalog)
     c = ctx()
@@ -331,6 +336,58 @@ def test_missing_shoes_are_searched_for_instead_of_left_out(monkeypatch):
     assert outfit["closet_item_ids"] == ["t", "j"]
     assert outfit["listing_ids"] == ["coat", "boots"]
     assert "still need" not in outfit["why"]
+
+
+def budget_outfit(budget, listings, extras=()):
+    c = ctx()
+    c["state"].update(budget_max=budget,
+                      closet_items={"t": closet_item("t", "top", "pink camisole"),
+                                    "j": closet_item("j", "bottom", "beige skirt")},
+                      listings={l["id"]: l for l in listings})
+    rank_products({}, c)
+    return recommend_outfits({"listing_ids": ["coat"], "extras": list(extras)}, c)["outfits"][0]
+
+
+def test_outfit_total_stays_within_budget_and_drops_extras_first():
+    outfit = budget_outfit(60, [listing("coat", "Wool trench coat", 35),
+                                listing("boots", "Brown ankle boots", 20),
+                                listing("bag", "Leather shoulder bag", 15)], extras=["bag"])
+    assert outfit["listing_ids"] == ["coat", "boots"] and outfit["total"] == 55
+    assert "still need" not in outfit["why"]
+
+    outfit = budget_outfit(75, [listing("coat", "Wool trench coat", 35),
+                                listing("boots", "Brown ankle boots", 20),
+                                listing("bag", "Leather shoulder bag", 15)], extras=["bag"])
+    assert outfit["listing_ids"] == ["coat", "boots", "bag"] and outfit["total"] == 70
+
+
+def test_required_piece_picks_an_affordable_option():
+    outfit = budget_outfit(60, [listing("coat", "Wool trench coat", 35),
+                                listing("boots", "Brown ankle boots", 40),
+                                listing("flats", "Black ballet flats", 18)])
+    assert outfit["listing_ids"] == ["coat", "flats"] and outfit["total"] == 53
+
+
+def test_required_piece_over_budget_is_explained():
+    outfit = budget_outfit(40, [listing("coat", "Wool trench coat", 35),
+                                listing("boots", "Brown ankle boots", 20)])
+    assert outfit["listing_ids"] == ["coat"] and outfit["total"] == 35
+    assert "none found fit the rest of the $40 budget" in outfit["why"]
+
+
+def test_required_pieces_keep_money_for_each_other():
+    c = ctx()
+    c["state"].update(budget_max=50, style_profile={"tags": ["designer", "flare"], "colors": [], "summary": ""},
+                      listings={
+        "tee": listing("tee", "Graphic tee", 10),
+        "jeans1": listing("jeans1", "Designer flare jeans", 28),
+        "jeans2": listing("jeans2", "Straight leg jeans", 15),
+        "shoes": listing("shoes", "White sneakers", 20)})
+    ranked = [r["id"] for r in rank_products({}, c)["ranked"]]
+    assert ranked.index("jeans1") < ranked.index("jeans2")  # the pricier jeans are the better match
+    outfit = recommend_outfits({"listing_ids": ["tee"], "extras": []}, c)["outfits"][0]
+    # jeans1 would fit on its own, but then the sneakers couldn't
+    assert outfit["listing_ids"] == ["tee", "jeans2", "shoes"] and outfit["total"] == 45
 
 
 def test_extras_search_never_uses_placeholder_backup_data():

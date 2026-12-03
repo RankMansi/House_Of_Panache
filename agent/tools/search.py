@@ -1,6 +1,7 @@
 """search_products: the tool the agent calls. Wraps the Shopify search with
 one retry, a fallback dataset, and the budget/secondhand checks."""
 import json
+import re
 from pathlib import Path
 
 from .categories import guess_category
@@ -17,13 +18,50 @@ def _fallback_search(query, limit):
     return (hits or items)[:limit]
 
 
+def _user_said(amount, ctx):
+    """True if the number appears in something the user wrote in this conversation."""
+    texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
+    said = {float(n.replace(",", "")) for t in texts for n in re.findall(r"\d[\d,]*(?:\.\d+)?", t or "")}
+    return float(amount) in said
+
+
+NO_BUDGET = re.compile(
+    r"\b(no|any|without a|without|flexible|open|unlimited)\s+(budget|price|price range|limit)\b"
+    r"|\b(price|budget|cost)\s+(doesn'?t|does not|don'?t|do not)\s+matter\b"
+    r"|\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b")
+
+
+def _should_ask_budget(ctx):
+    """Ask once per conversation, unless the user already said budget doesn't matter."""
+    if ctx["state"].get("budget_checked") or ctx.get("asked_budget"):
+        return False
+    texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
+    return not any(NO_BUDGET.search((t or "").lower().replace("’", "'")) for t in texts)
+
+
 def search_products(args, ctx, _search=None):
     search = _search or shopify_search
     query = args.get("query", "")
-    budget = args.get("budget_max", ctx["state"].get("budget_max"))
+    # user_budget covers one whole outfit. budget caps the price of each listing in this search
+    user_budget = ctx["state"].get("budget_max")
+    budget, budget_note = user_budget, None
+    asked = args.get("budget_max")
+    if asked is not None:
+        if _user_said(asked, ctx):
+            user_budget = budget = float(asked)
+        elif user_budget is not None and asked <= user_budget:
+            budget = float(asked)  # a lower cap for this search only
+        else:  # the model makes up budgets the user never gave
+            budget_note = f"ignored budget_max {asked:g}: the user didn't give that budget"
     form_budget = (ctx.get("preferences") or {}).get("budget_max")
     if form_budget is not None:  # the budget in the form is a hard cap, the model can't raise it
         budget = min(budget, form_budget) if budget is not None else form_budget
+        user_budget = min(user_budget, form_budget) if user_budget is not None else form_budget
+    if user_budget is None and _should_ask_budget(ctx):
+        return {"error": "no budget yet. don't search: ask the user, in one short question, what "
+                         "they want to spend on the whole outfit (they can say no budget), then stop",
+                "ask_user": "What's your budget for this outfit?"}
+    ctx["state"]["budget_checked"] = True
     limit = min(int(args.get("limit") or 10), 20)
     image_b64 = ctx.get("uploads", {}).get(args.get("image_id"))
 
@@ -54,7 +92,7 @@ def search_products(args, ctx, _search=None):
         kept.append(l)
 
     state = ctx["state"]
-    state["budget_max"] = budget
+    state["budget_max"] = user_budget
     state["search_source"] = source
     for l in kept:
         state["listings"][l["id"]] = l
@@ -68,6 +106,8 @@ def search_products(args, ctx, _search=None):
     if exclusions:
         limitation = "Exclusions use listing titles. Attributes missing from a title are unverified."
         note = f"{note}. {limitation}" if note else limitation
+    if budget_note:
+        note = f"{note}. {budget_note}" if note else budget_note
     if note:
         out["note"] = note
     return out

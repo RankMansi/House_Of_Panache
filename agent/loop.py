@@ -38,7 +38,10 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     emit = on_progress or (lambda event: None)
     ctx = {"user_id": user_id, "uploads": uploads or {}, "state": new_state(),
            "preferences": preferences or {}, "shopping_request": user_message,
-           "shopping_history": [m["content"] for m in (history or []) if m["role"] == "user"]}
+           "shopping_history": [m["content"] for m in (history or []) if m["role"] == "user"],
+           # asked once already? then search with whatever answer the user gave
+           "asked_budget": any("budget" in (m.get("content") or "").lower()
+                               for m in (history or []) if m["role"] == "assistant")}
     if ctx["preferences"].get("budget_max") is not None:
         ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
 
@@ -133,12 +136,14 @@ def _outfit_cards(state):
     real ones from search and never something the model typed."""
     cards = []
     for o in state["outfits"]:
+        listings = [state["listings"][i] for i in o.get("listing_ids", []) if i in state["listings"]]
         cards.append({
             "title": o.get("title", ""),
             "why": o.get("why", ""),
             "closet_items": [state["closet_items"][i] for i in o.get("closet_item_ids", [])
                              if i in state["closet_items"]],
-            "listings": [state["listings"][i] for i in o.get("listing_ids", [])
-                         if i in state["listings"]],
+            "listings": listings,
+            "total_price": round(sum(l["price"] for l in listings), 2),  # closet pieces are free
+            "budget_max": state.get("budget_max"),
         })
     return cards

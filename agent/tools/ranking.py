@@ -19,21 +19,30 @@ SLOT_QUERY = {"top": "top", "bottom": "pants", "dress": "dress", "shoes": "shoes
               "outerwear": "light jacket", "bag": "bag", "accessory": "accessories"}
 
 
-def _search_slot(slot, ctx):
+def _search_slot(slot, ctx, price_cap=None):
     """Look for listings for an outfit slot that neither the closet nor the earlier searches
-    cover. The model searches for the main piece but rarely for the pieces around it."""
+    cover. The model searches for the main piece but rarely for the pieces around it.
+    price_cap: what's left of the outfit budget after the cheapest main piece."""
     state = ctx["state"]
     profile = state.get("style_profile") or {}
     query = " ".join((profile.get("tags") or [])[:2] + [SLOT_QUERY[slot]])
-    before, source = set(state["listings"]), state.get("search_source")
+    before, source, budget = set(state["listings"]), state.get("search_source"), state.get("budget_max")
+    args = {"query": query, "limit": 10}
+    if price_cap is not None:
+        args["budget_max"] = price_cap
     try:
-        found = search_products({"query": query, "limit": 10}, ctx)
+        found = search_products(args, ctx)
     except Exception:
         found = {}
-    state["search_source"] = source  # the main search's source is the one the user is told about
+    # the main search's source is the one the user is told about, and a lower cap
+    # for this one piece must not shrink the outfit budget
+    state["search_source"], state["budget_max"] = source, budget
     keep = []
     if found.get("source") == "shopify":  # placeholder backup data never fills an extra
         keep = [l["id"] for l in found.get("listings", []) if guess_category(l["title"]) == slot]
+        # the query already carries the user's style, so for a supporting piece the
+        # cheapest match wins, not $175 pumps next to a $12 tee
+        keep.sort(key=lambda i: state["listings"][i]["price"])
     for i in set(state["listings"]) - before - set(keep):
         del state["listings"][i]  # only what an outfit can use reaches the frontend
     return keep
@@ -177,6 +186,9 @@ def recommend_outfits(args, ctx):
     if extras and not args.get("listing_ids"):
         # listings found for the extras finish an outfit, they don't lead one
         order = [i for i in order if category_of.get(i) not in extras] or order
+    budget = state.get("budget_max")  # what the user will spend on one whole outfit
+    if budget is not None:
+        order = [i for i in order if listings[i]["price"] <= budget]
     if not order:
         state["outfits"] = []
         return {"outfits": [], "note": "no eligible listings to build outfits from"}
@@ -193,10 +205,15 @@ def recommend_outfits(args, ctx):
     needed = [s for lid in order[:MAX_OUTFITS]
               for s in NEEDS[category_of.get(lid) or "accessory"] if s != "outerwear"]
     ranked = list(ranked)
+    price_cap = None
+    if budget is not None:
+        price_cap = budget - min(listings[i]["price"] for i in order[:MAX_OUTFITS])
     for slot in dict.fromkeys(needed + extras):
         if by_category.get(slot) or any(category_of.get(r["id"]) == slot for r in ranked):
             continue
-        for i in _search_slot(slot, ctx):
+        if price_cap is not None and price_cap <= 0:
+            break  # the main pieces use up the whole budget
+        for i in _search_slot(slot, ctx, price_cap):
             listings[i] = state["listings"][i]
             category_of[i] = slot
             ranked.append({"id": i, "category": slot})
@@ -217,29 +234,45 @@ def recommend_outfits(args, ctx):
         optional = ["outerwear"] if "outerwear" in NEEDS[category] else []
         optional = [s for s in dict.fromkeys(optional + extras) if s != category and s not in required]
 
-        def fill_from_listings(slot):
-            # nothing in the closet for this slot. try another listing we found,
-            # preferring one that isn't already in an earlier outfit
+        def options_for(slot):
+            # other listings for this slot, best ranked first, preferring ones that
+            # aren't already in an earlier outfit
             options = [i for i in (r["id"] for r in ranked)
-                       if category_of.get(i) == slot and i != lid and i in listings and i not in extra_ids]
-            fill = next((i for i in options if i not in used_listings), options[0] if options else None)
-            if fill:
-                extra_ids.append(fill)
-            return fill
+                       if category_of.get(i) == slot and i != lid and i in listings]
+            return ([i for i in options if i not in used_listings]
+                    + [i for i in options if i in used_listings])
 
+        # closet pieces are free, so they go first
+        to_buy = []
         for slot in required + optional:
             item = _pick(by_category.get(slot, []), pairing_words, request_words, used)
             if item:
                 closet_ids.append(item["item_id"])
                 used[item["item_id"]] = used.get(item["item_id"], 0) + 1
                 pieces.append(item.get("description") or item.get("type", slot))
+            elif slot in required or slot in extras:
+                to_buy.append(slot)
+
+        # then buy what's left within the budget. required pieces first, each leaving
+        # enough for the cheapest option of the required pieces after it. extras only
+        # get what remains, and an extra nobody can fill is skipped, not reported missing
+        left = None if budget is None else budget - listing["price"]
+        need = [s for s in to_buy if s in required]
+        over_budget = []
+        for slot in to_buy:
+            options = [i for i in options_for(slot) if i not in extra_ids]
+            reserve = sum(min((listings[i]["price"] for i in options_for(s)), default=0)
+                          for s in need[need.index(slot) + 1:]) if slot in need else 0
+            fill = next((i for i in options if left is None or listings[i]["price"] <= left - reserve), None)
+            if fill:
+                extra_ids.append(fill)
+                if left is not None:
+                    left -= listings[fill]["price"]
             elif slot in required:
-                if not fill_from_listings(slot):
-                    missing.append(slot)
-            elif slot in extras:  # an extra nobody can fill is skipped, not reported missing
-                fill_from_listings(slot)
+                (over_budget if options else missing).append(slot)
         used_listings.update([lid, *extra_ids])
 
+        total = round(sum(listings[i]["price"] for i in [lid, *extra_ids]), 2)
         why = listing["title"][:60]
         if pieces:
             why += " with your " + " and your ".join(pieces)
@@ -247,9 +280,15 @@ def recommend_outfits(args, ctx):
             why += ", plus " + " and ".join(listings[i]["title"][:40] for i in extra_ids)
         if missing:
             why += f". You'd still need {' and '.join(missing)} to finish it"
+        if over_budget:
+            why += (f". You'd still need {' and '.join(over_budget)}; "
+                    f"none found fit the rest of the ${budget:g} budget")
         title = f"Outfit {len(outfits) + 1}" + (f" for {occasion}" if occasion else "")
         outfits.append({"title": title, "closet_item_ids": closet_ids,
-                        "listing_ids": [lid] + extra_ids, "why": why + "."})
+                        "listing_ids": [lid] + extra_ids, "total": total, "why": why + "."})
 
     state["outfits"] = outfits
-    return {"outfits": outfits}
+    out = {"outfits": outfits}
+    if budget is not None:
+        out["budget"] = f"${budget:g} for everything bought for one outfit; each total is within it"
+    return out
