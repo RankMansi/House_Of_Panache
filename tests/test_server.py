@@ -23,6 +23,30 @@ def test_chat_returns_reply_and_saves_form_preferences(monkeypatch):
     assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "S"}
 
 
+def test_form_fields_left_out_are_kept_and_sent_empty_are_cleared(monkeypatch):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    chat = lambda **form: client.post("/chat", json={"user_id": "u1", "message": "hi", **form})
+
+    chat(budget_max=40, size="S")
+    chat()  # a client that doesn't send the form at all
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "S"}
+
+    chat(budget_max=None, size="M")  # the budget box emptied, size changed
+    assert store.load_user("u1")["preferences"] == {"size": "M"}
+
+    chat(budget_max=None, size="")  # both boxes emptied
+    assert store.load_user("u1")["preferences"] == {}
+    assert client.get("/users/u1").json()["preferences"] == {}
+
+
+def test_stream_clears_form_fields_too(monkeypatch):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": 40, "size": "S"})
+    with client.stream("POST", "/chat/stream", json={"user_id": "u1", "message": "hi", "size": ""}) as r:
+        list(r.iter_lines())
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40}
+
+
 def test_upload_closet_photo_through_chat_then_edit_and_delete(monkeypatch):
     monkeypatch.setattr(ai, "ask_json", lambda prompt, image=None: {
         "is_clothing": True, "category": "top", "type": "tee", "color": "white",

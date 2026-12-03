@@ -27,6 +27,10 @@ Only `user_id` and `message` are required. Send closet photos or a moodboard scr
 `images` (max 10, about 6 MB each) and say what they are in the message, e.g. "add these to
 my closet" or "this is my moodboard".
 
+`budget_max` and `size` are saved to the user's preferences. Leave a field out to keep
+what's saved; send it as `null` or `""` to clear it. So a form that always sends both
+fields clears a value when the user empties its box.
+
 Response:
 
 ```json

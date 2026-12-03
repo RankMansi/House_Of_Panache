@@ -31,11 +31,16 @@ def _relevant_items(closet, query):
 
 def retrieve_memory(args, ctx):
     user_id = ctx["user_id"]
-    new_prefs = {k: v for k, v in (ctx.get("preferences") or {}).items() if v not in (None, "")}
-    if new_prefs:  # budget / size from the form next to the chat
-        record = store.update_user(user_id, lambda r: r["preferences"].update(new_prefs))
-    else:
-        record = store.load_user(user_id)
+    form = ctx.get("preferences") or {}  # budget / size from the form next to the chat
+
+    def save_form(record):
+        for key, value in form.items():
+            if value in (None, ""):  # sent empty: the user cleared it
+                record["preferences"].pop(key, None)
+            else:
+                record["preferences"][key] = value
+
+    record = store.update_user(user_id, save_form) if form else store.load_user(user_id)
 
     state = ctx["state"]
     state["style_profile"] = state.get("style_profile") or record["style_profile"]

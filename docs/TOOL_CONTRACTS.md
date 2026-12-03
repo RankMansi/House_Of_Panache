@@ -14,7 +14,9 @@ def tool_name(args: dict, ctx: dict) -> dict
 - Return a plain dict that can be turned into JSON. If something goes wrong, raise an
   exception or return `{"error": "..."}`. The loop catches both and tells the model.
 
-  - `ctx["preferences"]`: budget / size from the form, e.g. `{"budget_max": 50, "size": "S"}`
+  - `ctx["preferences"]`: budget / size from the form, e.g. `{"budget_max": 50, "size": "S"}`.
+    Only the fields the client sent; `retrieve_memory` saves them and a `None` or `""` value
+    clears the saved one
 
 The registry is `agent/tools/__init__.py`.
 
