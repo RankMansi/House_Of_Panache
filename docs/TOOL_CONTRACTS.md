@@ -49,7 +49,7 @@ The registry is `agent/tools/__init__.py`.
 | `retrieve_memory` | `query: str` | `{"style_profile", "preferences", "feedback", "closet_items" (most relevant 6), "closet_size"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `budget_max`, `feedback` | `memory.py` |
 | `search_products` | `query: str`, `budget_max?: number`, `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
 | `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
-| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str` | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "why"}]}` | `outfits` | `ranking.py` |
+| `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras?: ["outerwear" \| "bag" \| "accessory"]` (closet first, then listings found, then its own quick search; never reported missing). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "why"}]}` | `outfits` | `ranking.py` |
 | `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?`, `note?` | `{"saved": true}` | | `memory.py` |
 
 Why tools pass ids and not whole listings: the full listing (price, link, image) stays in

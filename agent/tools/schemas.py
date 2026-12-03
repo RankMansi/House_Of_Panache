@@ -81,7 +81,16 @@ TOOL_SCHEMAS = [
         {
             "listing_ids": {"type": "array", "items": {"type": "string"}},
             "occasion": {"type": "string"},
+            "extras": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["outerwear", "bag", "accessory"]},
+                "description": "finishing pieces that suit the occasion (e.g. a bag and sunglasses "
+                               "for a day out). filled from the closet first, then from listings "
+                               "already found, then a quick search of its own. pass [] only if "
+                               "none fit, like a single-item request",
+            },
         },
+        ["extras"],
     ),
     _tool(
         "save_feedback",

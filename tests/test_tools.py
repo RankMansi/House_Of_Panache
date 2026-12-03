@@ -246,6 +246,116 @@ def test_empty_closet_fills_from_other_listings():
     assert set(first["listing_ids"]) == {"t", "j"} and "still need shoes" in first["why"]
 
 
+def test_extras_come_from_the_closet_only_when_asked():
+    c = ctx()
+    c["state"].update(
+        closet_items={"j": closet_item("j", "bottom", "flare jeans"),
+                      "s": closet_item("s", "shoes", "white sneakers"),
+                      "b": closet_item("b", "bag", "straw tote"),
+                      "k": closet_item("k", "outerwear", "denim jacket")},
+        listings={"t": listing("t", "y2k baby tee", 15)},
+    )
+    assert recommend_outfits({}, c)["outfits"][0]["closet_item_ids"] == ["j", "s"]
+
+    outfit = recommend_outfits({"extras": ["bag", "bogus"]}, c)["outfits"][0]
+    assert outfit["closet_item_ids"] == ["j", "s", "b"]
+    assert "straw tote" in outfit["why"]
+
+
+def test_extra_listings_finish_outfits_instead_of_leading_them():
+    c = ctx()
+    c["state"].update(
+        closet_items={"j": closet_item("j", "bottom", "flare jeans"),
+                      "s": closet_item("s", "shoes", "white sneakers")},
+        listings={"t1": listing("t1", "y2k baby tee", 15), "t2": listing("t2", "lace cami top", 18),
+                  "b1": listing("b1", "leather shoulder bag", 12),
+                  "b2": listing("b2", "straw tote bag", 14)},
+    )
+    rank_products({}, c)
+    outfits = recommend_outfits({"extras": ["bag", "accessory"]}, c)["outfits"]
+
+    assert {o["listing_ids"][0] for o in outfits} == {"t1", "t2"}  # bags never lead
+    bags = [o["listing_ids"][1] for o in outfits]
+    assert sorted(bags) == ["b1", "b2"]  # each outfit gets its own bag when there are enough
+    assert all("still need" not in o["why"] for o in outfits)  # no accessory found, skipped quietly
+
+
+def test_extras_nobody_covers_are_searched_for(monkeypatch):
+    from agent.tools import search
+    queries = []
+
+    def fake_catalog(query, **kw):
+        queries.append((query, kw["budget_max"]))
+        return [listing("tote", "Straw tote bag", 18), listing("scarf", "Silk scarf", 12),
+                listing("pricey", "Leather bag", 90)]
+
+    monkeypatch.setattr(search, "shopify_search", fake_catalog)
+    c = ctx()
+    c["state"].update(
+        budget_max=50, search_source="shopify",
+        style_profile={"tags": ["romantic", "vintage", "soft"], "colors": [], "summary": ""},
+        closet_items={"j": closet_item("j", "bottom", "flare jeans"),
+                      "s": closet_item("s", "shoes", "white sneakers")},
+        listings={"t": listing("t", "lace cami top", 15)},
+    )
+    rank_products({}, c)
+    outfit = recommend_outfits({"extras": ["bag"]}, c)["outfits"][0]
+
+    assert queries == [("romantic vintage bag", 50)]
+    assert outfit["listing_ids"] == ["t", "tote"]
+    # off-category and over-budget results don't stick around for the frontend
+    assert set(c["state"]["listings"]) == {"t", "tote"}
+    assert c["state"]["search_source"] == "shopify"
+
+
+def test_missing_shoes_are_searched_for_instead_of_left_out(monkeypatch):
+    from agent.tools import search
+    queries = []
+
+    def fake_catalog(query, **kw):
+        queries.append(query)
+        return [listing("boots", "Brown ankle boots", 30)] if "shoes" in query else []
+
+    monkeypatch.setattr(search, "shopify_search", fake_catalog)
+    c = ctx()
+    c["state"].update(
+        search_source="shopify",
+        closet_items={"t": closet_item("t", "top", "pink camisole"),
+                      "j": closet_item("j", "bottom", "beige skirt")},
+        listings={"coat": listing("coat", "Wool trench coat", 35)},
+    )
+    rank_products({}, c)
+    outfit = recommend_outfits({"extras": []}, c)["outfits"][0]
+
+    assert queries == ["shoes"]
+    assert outfit["closet_item_ids"] == ["t", "j"]
+    assert outfit["listing_ids"] == ["coat", "boots"]
+    assert "still need" not in outfit["why"]
+
+
+def test_extras_search_never_uses_placeholder_backup_data():
+    c = ctx()  # the catalog is offline in tests, so the search falls back
+    c["state"].update(search_source="shopify",
+                      closet_items={"j": closet_item("j", "bottom", "flare jeans"),
+                                    "s": closet_item("s", "shoes", "white sneakers")},
+                      listings={"t": listing("t", "lace cami top", 15)})
+    outfit = recommend_outfits({"extras": ["bag", "outerwear"]}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["t"]
+    assert set(c["state"]["listings"]) == {"t"} and c["state"]["search_source"] == "shopify"
+
+
+def test_dress_outerwear_comes_from_listings_only_when_asked():
+    c = ctx()
+    c["state"].update(
+        closet_items={"s": closet_item("s", "shoes", "strappy sandals")},
+        listings={"d": listing("d", "floral slip dress", 30), "k": listing("k", "cropped denim jacket", 25)},
+    )
+    rank_products({}, c)
+    assert recommend_outfits({"listing_ids": ["d"]}, c)["outfits"][0]["listing_ids"] == ["d"]
+    outfit = recommend_outfits({"extras": ["outerwear"]}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["d", "k"] and outfit["closet_item_ids"] == ["s"]
+
+
 def test_outfit_prefers_owned_piece_matching_the_current_request():
     c = ctx()
     c["state"].update(

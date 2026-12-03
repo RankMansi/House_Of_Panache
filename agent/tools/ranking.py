@@ -6,11 +6,37 @@ and the evals can check it. The model's job is to explain the result, not to do 
 from .. import ai
 from .categories import NEEDS, guess_category, item_category, words
 from .exclusions import matches_exclusion, request_exclusions
+from .search import search_products
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
 W_REQUEST = 0.75
 NEUTRALS = {"black", "white", "grey", "gray", "beige", "cream", "navy", "denim", "tan", "brown", "ivory"}
 MAX_OUTFITS = 3
+# finishing pieces the model can ask for when they suit the occasion. never required
+EXTRA_SLOTS = ("outerwear", "bag", "accessory")
+# what to search for when nothing covers a slot
+SLOT_QUERY = {"top": "top", "bottom": "pants", "dress": "dress", "shoes": "shoes",
+              "outerwear": "light jacket", "bag": "bag", "accessory": "accessories"}
+
+
+def _search_slot(slot, ctx):
+    """Look for listings for an outfit slot that neither the closet nor the earlier searches
+    cover. The model searches for the main piece but rarely for the pieces around it."""
+    state = ctx["state"]
+    profile = state.get("style_profile") or {}
+    query = " ".join((profile.get("tags") or [])[:2] + [SLOT_QUERY[slot]])
+    before, source = set(state["listings"]), state.get("search_source")
+    try:
+        found = search_products({"query": query, "limit": 10}, ctx)
+    except Exception:
+        found = {}
+    state["search_source"] = source  # the main search's source is the one the user is told about
+    keep = []
+    if found.get("source") == "shopify":  # placeholder backup data never fills an extra
+        keep = [l["id"] for l in found.get("listings", []) if guess_category(l["title"]) == slot]
+    for i in set(state["listings"]) - before - set(keep):
+        del state["listings"][i]  # only what an outfit can use reaches the frontend
+    return keep
 
 
 def _profile_words(profile):
@@ -144,7 +170,13 @@ def recommend_outfits(args, ctx):
     ranked = state.get("ranked") or [{"id": i, "category": guess_category(l["title"])}
                                      for i, l in listings.items()]
     category_of = {r["id"]: r.get("category") for r in ranked}
+    for i, listing in listings.items():
+        category_of.setdefault(i, guess_category(listing["title"]))
+    extras = [s for s in dict.fromkeys(args.get("extras") or []) if s in EXTRA_SLOTS]
     order = [i for i in (args.get("listing_ids") or [r["id"] for r in ranked]) if i in listings]
+    if extras and not args.get("listing_ids"):
+        # listings found for the extras finish an outfit, they don't lead one
+        order = [i for i in order if category_of.get(i) not in extras] or order
     if not order:
         state["outfits"] = []
         return {"outfits": [], "note": "no eligible listings to build outfits from"}
@@ -156,31 +188,57 @@ def recommend_outfits(args, ctx):
         attributes = [item.get("color", ""), *item.get("style_tags", [])]
         if not any(matches_exclusion(closet_exclusions, attribute, category) for attribute in attributes):
             by_category.setdefault(category, []).append(item)
+
+    # slots the outfits need (shoes, say) or the model asked for, that nothing covers yet
+    needed = [s for lid in order[:MAX_OUTFITS]
+              for s in NEEDS[category_of.get(lid) or "accessory"] if s != "outerwear"]
+    ranked = list(ranked)
+    for slot in dict.fromkeys(needed + extras):
+        if by_category.get(slot) or any(category_of.get(r["id"]) == slot for r in ranked):
+            continue
+        for i in _search_slot(slot, ctx):
+            listings[i] = state["listings"][i]
+            category_of[i] = slot
+            ranked.append({"id": i, "category": slot})
+
     want = _profile_words(state.get("style_profile"))
     occasion = (args.get("occasion") or "").strip()
     excluded_words = {word for attribute, _ in closet_exclusions for word in words(attribute)}
     request_words = (set(words(request)) | set(words(occasion))) - excluded_words
 
-    outfits, used = [], {}
+    outfits, used, used_listings = [], {}, set()
     for lid in order[:MAX_OUTFITS]:
         listing = listings[lid]
-        category = category_of.get(lid) or guess_category(listing["title"]) or "accessory"
+        category = category_of.get(lid) or "accessory"
         closet_ids, extra_ids, missing, pieces = [], [], [], []
         pairing_words = want | set(words(listing["title"]))
-        for slot in NEEDS[category]:
+        required = [s for s in NEEDS[category] if s != "outerwear"]
+        # outerwear next to a dress comes from the closet only, unless the model asked for it
+        optional = ["outerwear"] if "outerwear" in NEEDS[category] else []
+        optional = [s for s in dict.fromkeys(optional + extras) if s != category and s not in required]
+
+        def fill_from_listings(slot):
+            # nothing in the closet for this slot. try another listing we found,
+            # preferring one that isn't already in an earlier outfit
+            options = [i for i in (r["id"] for r in ranked)
+                       if category_of.get(i) == slot and i != lid and i in listings and i not in extra_ids]
+            fill = next((i for i in options if i not in used_listings), options[0] if options else None)
+            if fill:
+                extra_ids.append(fill)
+            return fill
+
+        for slot in required + optional:
             item = _pick(by_category.get(slot, []), pairing_words, request_words, used)
             if item:
                 closet_ids.append(item["item_id"])
                 used[item["item_id"]] = used.get(item["item_id"], 0) + 1
                 pieces.append(item.get("description") or item.get("type", slot))
-                continue
-            # nothing in the closet for this slot. try another listing we found
-            fill = next((r["id"] for r in ranked if r.get("category") == slot and r["id"] != lid
-                         and r["id"] in listings and r["id"] not in extra_ids), None)
-            if fill and slot != "outerwear":
-                extra_ids.append(fill)
-            elif slot != "outerwear":  # outerwear is a nice-to-have
-                missing.append(slot)
+            elif slot in required:
+                if not fill_from_listings(slot):
+                    missing.append(slot)
+            elif slot in extras:  # an extra nobody can fill is skipped, not reported missing
+                fill_from_listings(slot)
+        used_listings.update([lid, *extra_ids])
 
         why = listing["title"][:60]
         if pieces:
