@@ -2,6 +2,8 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
+
 from agent import ai, store
 from agent.loop import new_state
 from agent.tools.categories import guess_category
@@ -47,6 +49,57 @@ def test_analyze_style_saves_profile_and_keeps_user_keywords(monkeypatch):
 
 def test_analyze_style_needs_some_input():
     assert "error" in analyze_style({}, ctx())
+
+
+def test_analyze_style_prefers_explicit_keywords_and_cleans_model_output(monkeypatch):
+    def analyze(prompt, image):
+        assert image == PHOTO
+        assert "minimalist, y2k" in prompt
+        return {"tags": [" Y2K ", " Tailored ", None, "tailored"], "colors": "purple",
+                "summary": "  Tailored garments with vintage details.  "}
+
+    monkeypatch.setattr(ai, "ask_json", analyze)
+    request = ctx(uploads={"board": PHOTO})
+    out = analyze_style({"keywords": [" Minimalist ", "Y2K", "minimalist"], "image_id": "board"}, request)
+    assert out["style_profile"] == {"tags": ["minimalist", "y2k", "tailored"], "colors": [],
+                                    "summary": "Tailored garments with vintage details."}
+    assert store.load_user("u1")["style_profile"] == request["state"]["style_profile"] == out["style_profile"]
+
+
+def test_analyze_style_saves_explicit_keywords_when_model_is_unavailable():
+    out = analyze_style({"keywords": [" Y2K ", "y2k", "minimalist"]}, ctx())
+    assert out["style_profile"] == {"tags": ["y2k", "minimalist"], "colors": [], "summary": "y2k, minimalist"}
+    assert "Saved your keywords" in out["note"]
+    assert store.load_user("u1")["style_profile"] == out["style_profile"]
+
+
+@pytest.mark.parametrize("raw", [[], {"tags": "y2k", "colors": [None], "summary": 123}, {}])
+def test_analyze_style_does_not_replace_profile_for_unusable_moodboard(monkeypatch, raw):
+    saved = {"tags": ["vintage"], "colors": ["black"], "summary": "Vintage basics."}
+    store.update_user("u1", lambda record: record.update(style_profile=saved))
+    request = ctx(uploads={"board": PHOTO})
+    request["state"]["style_profile"] = saved
+    monkeypatch.setattr(ai, "ask_json", lambda prompt, image: raw)
+
+    out = analyze_style({"image_id": "board"}, request)
+
+    assert "clearer image" in out["error"]
+    assert store.load_user("u1")["style_profile"] == request["state"]["style_profile"] == saved
+
+
+def test_analyze_style_reports_missing_moodboard_and_uses_keywords_when_available():
+    assert "not found" in analyze_style({"image_id": "missing"}, ctx())["error"]
+    out = analyze_style({"image_id": "missing", "keywords": ["minimalist"]}, ctx())
+    assert out["style_profile"]["tags"] == ["minimalist"]
+    assert "not found" in out["note"]
+
+
+def test_analyze_style_reports_moodboard_outage_without_saving():
+    request = ctx(uploads={"board": PHOTO})
+    out = analyze_style({"image_id": "board"}, request)
+    assert "retry" in out["error"]
+    assert request["state"]["style_profile"] is None
+    assert store.load_user("u1")["style_profile"] is None
 
 
 def test_closet_photos_are_tagged_saved_and_come_back(monkeypatch):
