@@ -147,7 +147,7 @@ def test_a_size_of_only_spaces_clears_the_saved_size(monkeypatch):
     assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "M"}
 
 
-@pytest.mark.parametrize("budget", [0, -10])
+@pytest.mark.parametrize("budget", [0, -10, "inf", "nan"])
 def test_a_budget_of_zero_or_less_is_rejected(monkeypatch, budget):
     monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
     r = client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": budget})

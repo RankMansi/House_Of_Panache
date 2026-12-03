@@ -93,20 +93,26 @@ def add_feedback(user_id, rating, listing_ids=None, titles=None, outfit_title=No
     return _save_entry(user_id, rating, listing_ids, titles, outfit_title, note, closet_item_ids)[0]
 
 
-def _is_repeat(earlier, entry):
-    """The same reaction again within a couple of minutes: a double click, the card's thumb
-    plus the same thing said in the chat, or a second call that names no items."""
-    if earlier.get("rating") != entry["rating"] or entry["at"] - earlier.get("at", 0) > DUPLICATE_WINDOW:
+def _is_repeat(latest, entry):
+    """The same reaction to the same items again within a couple of minutes, adding nothing:
+    a double click, or the card's thumb plus the same thing said in the chat. A reaction to
+    other items, a different note, or a note-only entry after one about items is new."""
+    if latest is None or latest.get("rating") != entry["rating"]:
         return False
-    if not entry["listing_ids"]:
-        return not entry["titles"]  # nothing new to say which items it's about
-    return set(earlier.get("listing_ids") or []) == set(entry["listing_ids"])
+    if entry["at"] - latest.get("at", 0) > DUPLICATE_WINDOW:
+        return False
+    same_items = (set(latest.get("listing_ids") or []) == set(entry["listing_ids"])
+                  and set(latest.get("titles") or []) == set(entry["titles"]))
+    if not same_items:
+        return False
+    # no note, the same note, or a note the latest lacked (it's added there): nothing new
+    return not entry["note"] or entry["note"] == latest.get("note") or not latest.get("note")
 
 
 def _save_entry(user_id, rating, listing_ids=None, titles=None, outfit_title=None, note=None,
                 closet_item_ids=None):
-    """Returns (the saved entry, whether it's new). A repeat isn't saved again: its note,
-    if the earlier entry had none, goes on the earlier entry."""
+    """Returns (the saved entry, whether it's new). A repeat of the latest entry isn't saved
+    again: its note, if the latest entry had none, goes on that entry."""
     if rating not in ("up", "down"):
         raise ValueError("rating must be 'up' or 'down'")
     note = (note or "").strip()[:300]
@@ -119,7 +125,8 @@ def _save_entry(user_id, rating, listing_ids=None, titles=None, outfit_title=Non
     result = [entry, True]
 
     def change(record):
-        earlier = next((f for f in reversed(record["feedback"]) if _is_repeat(f, entry)), None)
+        latest = record["feedback"][-1] if record["feedback"] else None
+        earlier = latest if _is_repeat(latest, entry) else None
         if earlier is not None:
             if note and not earlier.get("note"):
                 earlier["note"] = note

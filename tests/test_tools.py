@@ -8,7 +8,7 @@ from agent import ai, store
 from agent.loop import new_state
 from agent.tools.categories import guess_category
 from agent.tools.closet import MAX_CLOSET, analyze_closet, save_closet
-from agent.tools.memory import retrieve_memory, save_feedback
+from agent.tools.memory import disliked_listing_ids, retrieve_memory, save_feedback
 from agent.tools.ranking import rank_products, recommend_outfits
 from agent.tools.style import analyze_style
 
@@ -549,12 +549,53 @@ def test_feedback_counts_later_in_the_same_request():
     assert "red" not in outfit["listing_ids"] and "blue" in outfit["listing_ids"]
 
 
-def test_things_for_shoes_and_bags_are_not_clothing():
-    for title in ["Left & Right Shoe Stickers", "Shoe Laces 2 pairs", "Shoe Rack Organizer",
-                  "Felt laptop bag", "Vintage dress sewing pattern"]:
-        assert guess_category(title) is None, title
-    assert guess_category("Black lace top") == "top"  # plain lace is still clothing
-    assert guess_category("Lace-up ankle boots") == "shoes"
+@pytest.mark.parametrize("title", [
+    "Left & Right Shoe Stickers", "Shoe Laces 2 pairs", "Shoe Rack Organizer", "Felt laptop bag",
+    "Vintage dress sewing pattern", "Croc Shoe Charm", "Cedar Shoe Tree", "Rainbow Shoe Lace", "Shoe Dust Bag",
+    "Sneaker Cleaning Kit", "Boot Brush", "Shoe Covers", "Key chain bag charm", "Dress SVG Cut File",
+    "Garment bag", "Shoe-lace"])
+def test_things_for_shoes_and_bags_are_not_clothing(title):
+    assert guess_category(title) is None
+
+
+@pytest.mark.parametrize("title, category", [
+    ("Garment Dyed Heavyweight Tee", "top"), ("Leopard Pattern Blouse", "top"),
+    ("Palm Trees Print Shirt", "top"), ("Baby Doll Dress", "dress"), ("Combat Boots with Red Laces", "shoes"),
+    ("Gold Charm Bracelet with Charms", "accessory"), ("Polish Wool Coat", "outerwear"),
+    ("Black lace top", "top"), ("Lace-up ankle boots", "shoes"), ("Lace midi dress", "dress"),
+    ("Midi dress lace trim", "dress"),
+    # an item word before another only describes it
+    ("US Navy White Service Dress Trousers", "bottom"), ("Black leather dress shoes", "shoes"),
+    ("Oxford dress shirt", "top"), ("Dress pants", "bottom"), ("90s shirt dress", "dress"),
+    ("Boot cut jeans", "bottom"), ("Cardigan sweater", "outerwear")])
+def test_clothing_keeps_its_category(title, category):
+    assert guess_category(title) == category
+
+
+def test_a_listing_of_unknown_kind_gets_nothing_required_around_it(monkeypatch):
+    from agent.tools import search
+    searched = []
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: searched.append(q) or [])
+    c = ctx()
+    c["state"].update(search_source="shopify",
+                      closet_items={"t": closet_item("t", "top", "white blouse"),
+                                    "j": closet_item("j", "bottom", "jeans")},
+                      listings={"x": listing("x", "Garment dyed heavyweight", 25)})
+    outfit = recommend_outfits({"extras": []}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["x"] and outfit["closet_item_ids"] == [] and searched == []
+    assert "still need" not in outfit["why"]
+
+
+def test_cheap_accessories_can_fill_a_piece(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [listing("belt", "Thrifted leather belt", 3)])
+    c = ctx()
+    c["state"].update(search_source="shopify",
+                      closet_items={"j": closet_item("j", "bottom", "flare jeans"),
+                                    "s": closet_item("s", "shoes", "white sneakers")},
+                      listings={"t": listing("t", "y2k baby tee", 15)})
+    outfit = recommend_outfits({"extras": ["accessory"]}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["t", "belt"]
 
 
 def test_missing_piece_search_skips_shoe_stickers_and_prefers_the_occasion(monkeypatch):
@@ -635,12 +676,41 @@ def test_the_same_reaction_twice_is_saved_once():
     c = ctx()
     c["state"]["listings"] = {"a": listing("a", "Wool coat", 40)}
     first = save_feedback({"rating": "down", "listing_ids": ["a"]}, c)
-    again = save_feedback({"rating": "down", "listing_ids": ["a"], "note": "too formal"}, c)
-    empty = save_feedback({"rating": "down", "note": "ugh"}, c)  # names no items
-    assert first["saved"] and "already saved" in again["note"] and "already saved" in empty["note"]
+    again = save_feedback({"rating": "down", "listing_ids": ["a"]}, c)  # a double click
+    noted = save_feedback({"rating": "down", "listing_ids": ["a"], "note": "too formal"}, c)
+    assert first["saved"] and "already saved" in again["note"] and "already saved" in noted["note"]
     saved = store.load_user("u1")["feedback"]
     assert len(saved) == 1 and saved[0]["note"] == "too formal"  # the later note isn't lost
     assert len(c["state"]["feedback"]) == 1
+
+
+def feedback_notes(*calls):
+    c = ctx()
+    c["state"]["listings"] = {"a": listing("a", "Wool coat", 40), "b": listing("b", "Pastel skirt", 20)}
+    for args in calls:
+        save_feedback(args, c)
+    return [(f["rating"], f["listing_ids"], f["note"]) for f in store.load_user("u1")["feedback"]]
+
+
+def test_separate_reactions_are_all_saved():
+    # an outfit dislike, then a general preference: not filed against the outfit's items
+    assert feedback_notes({"rating": "down", "listing_ids": ["a", "b"], "note": "too formal"},
+                          {"rating": "down", "note": "I hate pastels"}) == [
+        ("down", ["a", "b"], "too formal"), ("down", [], "I hate pastels")]
+    store.update_user("u1", lambda r: r.update(feedback=[]))
+    # two different notes with no items
+    assert len(feedback_notes({"rating": "down", "note": "too formal"},
+                              {"rating": "down", "note": "also no pastels"})) == 2
+    store.update_user("u1", lambda r: r.update(feedback=[]))
+    # the same item with a new note
+    assert len(feedback_notes({"rating": "down", "listing_ids": ["a"], "note": "too pricey"},
+                              {"rating": "down", "listing_ids": ["a"], "note": "wrong color"})) == 2
+    store.update_user("u1", lambda r: r.update(feedback=[]))
+    # down, up, down: the last one counts, so the coat ends up disliked
+    saved = feedback_notes({"rating": "down", "listing_ids": ["a"]}, {"rating": "up", "listing_ids": ["a"]},
+                           {"rating": "down", "listing_ids": ["a"]})
+    assert [r for r, _, _ in saved] == ["down", "up", "down"]
+    assert disliked_listing_ids(store.load_user("u1")["feedback"]) == {"a"}
 
 
 def test_a_listing_in_a_liked_and_a_disliked_outfit_still_fills_a_piece():
@@ -653,3 +723,15 @@ def test_a_listing_in_a_liked_and_a_disliked_outfit_still_fills_a_piece():
     rank_products({}, c)
     outfit = recommend_outfits({"listing_ids": ["t2"], "extras": []}, c)["outfits"][0]
     assert outfit["listing_ids"] == ["t2", "boots"]
+
+
+def test_dress_trousers_get_a_top_and_shoes(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [])
+    c = ctx()
+    c["state"].update(search_source="shopify", budget_max=100, listings={
+        "pants": listing("pants", "US Navy White Service Dress Trousers", 41),
+        "tee": listing("tee", "White Classic Logo T-Shirt", 13),
+        "shoes": listing("shoes", "White Low Top Athletic Shoes", 14)})
+    outfit = recommend_outfits({"listing_ids": ["pants"], "extras": []}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["pants", "tee", "shoes"]

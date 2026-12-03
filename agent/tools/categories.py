@@ -34,26 +34,56 @@ NEEDS = {
 }
 
 
-# words that mean the listing is something for clothes, not something to wear:
-# "shoe stickers", "shoe laces", "shoe rack organizer", "laptop bag", "dress pattern".
-# plain "lace" is left out on purpose, a lace top is a top
-_NOT_WORN = {
-    "sticker", "stickers", "decal", "decals", "laces", "shoelace", "shoelaces", "insole", "insoles",
-    "rack", "racks", "organizer", "organiser", "storage", "hanger", "hangers", "polish", "cleaner",
-    "deodorizer", "protector", "shoehorn", "stretcher", "trees", "charms", "pattern", "patterns",
-    "laptop", "diaper", "lunch", "toiletry", "cosmetic", "makeup", "garment", "doll", "keychain",
-    "mannequin",
+# things for clothes rather than clothes. most of these words also turn up in real titles
+# ("lace dress", "leopard pattern blouse", "palm trees shirt", "polish wool coat",
+# "garment dyed tee"), so they only count right next to the item word they belong with.
+_VOCAB = {category: vocab for category, vocab in _WORDS}
+_SHOE_WORDS = _VOCAB["shoes"]
+_BAG_WORDS = _VOCAB["bag"]
+_CLOTHING_WORDS = set().union(*_VOCAB.values())
+# never part of a wearable item's title
+_NEVER_WORN = {
+    "sticker", "stickers", "decal", "decals", "shoelace", "shoelaces", "insole", "insoles",
+    "organizer", "organiser", "deodorizer", "shoehorn", "hanger", "hangers", "mannequin",
+    "storage", "keychain", "svg", "pdf", "printable", "sewing",
 }
+# not worn when they come right after one of these item words: "shoe laces", "cedar shoe
+# tree", "bag charm", "boot brush", "dress pattern". "Lace dress" and "combat boots with
+# red laces" keep their category
+_AFTER_ITEM = {
+    **{w: _SHOE_WORDS for w in (
+        "lace", "laces", "tree", "trees", "polish", "cleaner", "cleaning", "brush", "cover", "covers",
+        "rack", "racks", "protector", "stretcher", "kit", "horn", "insert", "inserts", "dust")},
+    "charm": _SHOE_WORDS | _BAG_WORDS, "charms": _SHOE_WORDS | _BAG_WORDS,
+    "pattern": _CLOTHING_WORDS, "patterns": _CLOTHING_WORDS,
+}
+# not worn when they come right before a bag word: "laptop bag", "dust bag", "garment bag"
+_BEFORE_BAG = {"laptop", "diaper", "lunch", "toiletry", "cosmetic", "makeup", "garment", "dust"}
 
 
 def words(text):
     return re.findall(r"[a-z0-9]+", (text or "").lower())
 
 
+def not_worn(tokens):
+    """True if the title is for something used with clothes, not worn: "shoe laces"."""
+    if set(tokens) & _NEVER_WORN:
+        return True
+    for before, word in zip(tokens, tokens[1:]):
+        if before in _AFTER_ITEM.get(word, ()) or (before in _BEFORE_BAG and word in _BAG_WORDS):
+            return True
+    return False
+
+
 def guess_category(text):
-    tokens = set(words(text))
-    if tokens & _NOT_WORN:
+    tokens = words(text)
+    if not_worn(tokens):
         return None
+    # an item word right before another one only describes it: "dress trousers" and "dress
+    # shoes" aren't dresses, a "shirt dress" is, "boot cut jeans" aren't boots
+    tokens = {word for word, after in zip(tokens, tokens[1:] + [""])
+              if word == "cardigan"  # a "cardigan sweater" is still a layer
+              or not (word in _CLOTHING_WORDS and (after in _CLOTHING_WORDS or after == "cut"))}
     for category, vocab in _WORDS:
         if tokens & vocab:
             return category

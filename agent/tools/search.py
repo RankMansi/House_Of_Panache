@@ -40,9 +40,17 @@ NO_BUDGET_ANSWER = re.compile(
     r"\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b"
     r"|\bidk\b|\bno idea\b|\banything\b|\bnone\b")
 
-# a follow-up asking for different items than the last answer showed
+# a follow-up asking for different items than the last answer showed: "2 more", "show me
+# more", "other options", "something else", "none of these". not "more formal", "spend more",
+# "use my jeans instead" or "something else to pair with it"
+_NEW_THINGS = r"(options?|ones|outfits?|looks?|ideas?|choices|picks|pieces|items|suggestions)"
 ASKS_FOR_NEW = re.compile(
-    r"\b(more|others?|else|different|another|new ones|instead|alternatives?|none of (these|those|them))\b")
+    rf"\b(\d+|two|three|four|five|a few|a couple) more\b"
+    rf"|\b(show|give|find|get) me (some )?more\b\s*(?:$|[.!?,]|please\b|{_NEW_THINGS}\b)"
+    rf"|\bmore {_NEW_THINGS}\b|\bmore like (this|these|that|those)\b"
+    rf"|\b(other|different|new|alternative|fresh) {_NEW_THINGS}\b|\balternatives\b"
+    rf"|\b(something|anything) (else|different)\b(?!\s+(to|that|which|for|with|i|goes|go)\b)"
+    rf"|\bnone of (these|those|them)\b")
 
 _AMOUNT = r"(\d+(?:\.\d+)?)"
 # a number followed by one of these counts something else: "about 3 options", "under 5 minutes"
@@ -137,6 +145,7 @@ def search_products(args, ctx, _search=None):
     for attempt in range(2):  # first try + one retry
         try:
             listings = search(query, budget_max=budget, limit=limit, image_b64=image_b64)
+            ctx["state"]["catalog_down"] = False  # it's back: missing pieces can search again
             break
         except CatalogError as e:
             note = str(e)
@@ -163,8 +172,10 @@ def search_products(args, ctx, _search=None):
     # "show me 2 more": leave out what the last answer in this conversation showed, unless
     # nothing else is left. only when the user asks for more or different things: "make it
     # cheaper" or "purple is fine after all" may want them back. a new conversation can too
-    shown = (ctx["state"].get("last_shown") or {}).get("listings") or {}
-    if shown and ctx.get("shopping_history") and ASKS_FOR_NEW.search(_clean(ctx.get("shopping_request"))):
+    last = ctx["state"].get("last_shown") or {}
+    shown = last.get("listings") or {}
+    same_chat = ctx.get("shopping_history") and last.get("conversation") == ctx.get("conversation")
+    if shown and same_chat and ASKS_FOR_NEW.search(_clean(ctx.get("shopping_request"))):
         fresh = [l for l in kept if l["id"] not in shown]
         if fresh and len(fresh) < len(kept):
             seen = f"left out {len(kept) - len(fresh)} listings the last answer already showed"

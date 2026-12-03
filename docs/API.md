@@ -30,7 +30,7 @@ my closet" or "this is my moodboard".
 `budget_max` and `size` are saved to the user's preferences. Leave a field out to keep
 what's saved; send it as `null` or `""` to clear it. So a form that always sends both
 fields clears a value when the user empties its box. A value of only spaces counts as empty.
-A `budget_max` of 0 or less is rejected with a 422.
+A `budget_max` of 0 or less, or infinity or NaN, is rejected with a 422.
 
 Response:
 
@@ -97,7 +97,8 @@ Use `fetch` and read the body stream. `EventSource` won't work because this is a
 
 `rating` is `"up"` or `"down"`. A thumbs-down listing ranks lower next time. A request with
 no `listing_ids`, `titles` or `note` is rejected with a 400. The same rating on the same
-listings within 2 minutes (a double click) is saved once.
+listings and titles within 2 minutes, with no new note, repeats the latest entry (a double
+click) and is saved once; a note the latest entry lacked is added to it.
 
 ## User data
 

@@ -277,7 +277,7 @@ def recommend_outfits(args, ctx):
 
     # slots the outfits need (shoes, say) or the model asked for, that nothing covers yet
     needed = [s for lid in order[:MAX_OUTFITS]
-              for s in NEEDS[category_of.get(lid) or "accessory"] if s != "outerwear"]
+              for s in NEEDS.get(category_of.get(lid), []) if s != "outerwear"]
     ranked = list(ranked)
     price_cap = None
     if budget is not None:
@@ -298,12 +298,14 @@ def recommend_outfits(args, ctx):
     outfits, used, used_listings = [], {}, set()
     for lid in order[:MAX_OUTFITS]:
         listing = listings[lid]
-        category = category_of.get(lid) or "accessory"
+        # a listing whose kind the title doesn't say ("Garment dyed heavyweight" with no item
+        # word) gets nothing required around it: a guess could pair a top with a top
+        category = category_of.get(lid)
         closet_ids, extra_ids, missing, pieces = [], [], [], []
         pairing_words = want | set(words(listing["title"]))
-        required = [s for s in NEEDS[category] if s != "outerwear"]
+        required = [s for s in NEEDS.get(category, []) if s != "outerwear"]
         # outerwear next to a dress comes from the closet only, unless the model asked for it
-        optional = ["outerwear"] if "outerwear" in NEEDS[category] else []
+        optional = ["outerwear"] if "outerwear" in NEEDS.get(category, []) else []
         optional = [s for s in dict.fromkeys(optional + extras) if s != category and s not in required]
 
         def options_for(slot):

@@ -42,7 +42,7 @@ class Image(BaseModel):
 class ChatRequest(BaseModel):
     user_id: str
     message: str
-    budget_max: Optional[float] = None
+    budget_max: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)  # 0, inf, nan: 422
     size: Optional[str] = None
     history: List[Dict] = Field(default_factory=list)   # earlier turns: [{"role": "user", "content": "..."}]
     images: List[Image] = Field(default_factory=list)   # moodboard screenshot or closet photos
@@ -52,13 +52,6 @@ class ChatRequest(BaseModel):
     def _empty_budget(cls, value):
         # an emptied number box often arrives as "" (or spaces). it means "clear the budget"
         return None if isinstance(value, str) and not value.strip() else value
-
-    @field_validator("budget_max")
-    @classmethod
-    def _positive_budget(cls, value):
-        if value is not None and value <= 0:
-            raise ValueError("budget_max must be more than 0, or empty for no budget")
-        return value
 
     @field_validator("size", mode="before")
     @classmethod

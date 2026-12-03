@@ -49,10 +49,10 @@ The registry is `agent/tools/__init__.py`.
 | `analyze_closet` | `image_ids: [str]` | `{"items": [closet item]}` | `analyzed_items` (dict by `item_id`) | `closet.py` |
 | `save_closet` | `item_ids?: [str]` (empty = all analyzed) | `{"saved": n, "item_ids": [...], "note?"}` | `closet_items` | `closet.py` |
 | `retrieve_memory` | `query: str` | `{"style_profile", "preferences" (the budget only when this message's form sent one; a budget saved earlier is hidden), "feedback", "closet_items" (most relevant 6), "closet_size", "last_shown_outfits?"}` | `style_profile`, `closet_items` (dict by `item_id`, the whole closet), `feedback`, `last_shown`. Saves form values to preferences | `memory.py` |
-| `search_products` | `query: str`, `budget_max?: number` (whole-outfit budget, also the per-item cap), `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` | `listings` (dict by `id`), `budget_max`, `search_source` | `search.py` |
+| `search_products` | `query: str`, `budget_max?: number` (whole-outfit budget, also the per-item cap), `image_id?: str`, `limit?: int` | `{"source", "count", "listings": [short listing], "note?"}` (`note` also says how many listings the last answer showed were left out) | `listings` (dict by `id`), `budget_max`, `search_source`, `catalog_down` (true after a fallback, false again after a search that works) | `search.py` |
 | `rank_products` | `listing_ids?: [str]` (empty = all found) | `{"ranked": [{"id", "score", "category", "reason"}]}` | `ranked` | `ranking.py` |
 | `recommend_outfits` | `listing_ids?: [str]`, `occasion?: str`, `extras: ["outerwear" \| "bag" \| "accessory"]` (required, `[]` for none; closet first, then listings found, then its own quick search; never reported missing), `single_item?: bool` (one specific item was asked for, like "a white tee": each result is that listing plus closet pieces, nothing else bought or searched for). Required pieces the closet and listings don't cover, like shoes, get the same quick search before being reported missing | `{"outfits": [{"title", "closet_item_ids", "listing_ids", "listings": [{"id", "title", "price", "category"}], "total", "why"}], "prices", "budget?", "note?"}` (`note` when placeholder data is in an outfit) | `outfits` | `ranking.py` |
-| `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?` (e.g. "Outfit 2"), `note?` | `{"saved": bool, "items": [titles], "note?"}`. Nothing is saved when it names no items and has no note. The same reaction again within 2 minutes (same listings, or no listings) isn't saved twice; its note goes on the first if that had none | | `memory.py` |
+| `save_feedback` | `rating: "up" or "down"`, `listing_ids?`, `outfit_title?` (e.g. "Outfit 2"), `note?` | `{"saved": bool, "items": [titles], "note?"}`. Nothing is saved when it names no items and has no note. A repeat of the latest entry (same rating, same listings and titles, within 2 minutes, and no new note) isn't saved twice; a note the latest entry lacked goes on it. Anything else, like a note-only reaction after one about items, is saved as its own entry | | `memory.py` |
 
 Why tools pass ids and not whole listings: the full listing (price, link, image) stays in
 `ctx["state"]["listings"]`, and the final outfit cards are built from that. The model never
@@ -113,14 +113,25 @@ Progress events sent to `on_progress` while it runs:
   appear in a search result the model saw. Results of the quick search for a missing piece are
   ordered by how many request, occasion and style words their title shares, then by price.
   Placeholder backup listings (`source: fallback_dataset`) can lead an outfit but never fill a
-  piece, and if any are shown the reply says the live catalog was unavailable (the loop adds
-  that line if the model left it out). `guess_category` gives no category to things for clothes
-  rather than clothes (shoe stickers, laces, racks, laptop bags, sewing patterns). Once a search
-  in the request has fallen back to the backup data, the searches for missing pieces are
-  skipped, so a hanging catalog isn't waited on again for each piece.
-- **Show me more**: when a follow-up asks for more or different items ("2 more", "something
-  else", "other options", "none of these"), `search_products` leaves out the listings the last
-  answer showed, unless nothing else is left. Other follow-ups ("make it cheaper") can show them.
+  piece. If the outfits use any (or, with no outfits, any listing found is one), the reply says
+  the live catalog was unavailable: the loop adds that line unless the reply already says so
+  ("placeholder", "sample data", "the catalog is down"; just "our catalog" doesn't count).
+  `guess_category` gives no category to things for clothes rather than clothes: words that are
+  never worn (stickers, insoles, organizer, svg, sewing), words right after a shoe or bag word
+  ("shoe laces", "shoe tree", "bag charm", "boot brush"), "pattern" right after any item word
+  ("dress pattern"), and bags for other things ("laptop bag", "dust bag", "garment bag"). "Lace
+  dress", "leopard pattern blouse" and "boots with red laces" keep theirs. An item word right
+  before another only describes it: "dress trousers" are a bottom, "dress shoes" are shoes,
+  "shirt dress" is a dress. A lead listing with
+  no category gets no required pieces around it. While a search in the request has fallen back
+  to the backup data (until one works again), the searches for missing pieces are skipped, so
+  a hanging catalog isn't waited on again for each piece.
+- **Show me more**: when a follow-up asks for more or different items ("2 more", "show me
+  more", "something else", "other options", "none of these"), `search_products` leaves out the
+  listings the last answer showed, unless nothing else is left. Other follow-ups ("more formal",
+  "spend more", "use my jeans instead", "something else to pair with it") can show them. The
+  last answer counts only if it's from this conversation: `last_shown` stores the chat's first
+  user message, and it has to match.
 - **Budget**: the budget covers everything bought for one outfit. Closet pieces are free. The
   budget from the form is a hard cap in `search_products` (the model can search lower but not
   higher), so no single item costs more than it. `recommend_outfits` keeps each outfit's total

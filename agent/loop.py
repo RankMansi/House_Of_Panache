@@ -54,6 +54,9 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
                                for m in (history or []) if m["role"] == "assistant")}
     # this conversation's budget: the form, else what the user said in the chat. a budget
     # saved from an earlier conversation never applies on its own
+    # last_shown is saved per user, not per chat. the chat's first message tells this
+    # conversation's answers apart from another's
+    ctx["conversation"] = (ctx["shopping_history"] or [user_message])[0]
     ctx["chat_budget"] = conversation_budget([*(history or []), {"role": "user", "content": user_message}])
     if ctx["preferences"].get("budget_max") is not None:
         ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
@@ -130,7 +133,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     emit({"type": "done"})
     state = ctx["state"]
     if state["outfits"]:
-        _remember_shown(user_id, state)
+        _remember_shown(user_id, state, ctx["conversation"])
     return {
         "reply": _say_if_placeholder(_drop_fake_links(reply.content or "", state), state),
         "outfits": _outfit_cards(state),
@@ -141,12 +144,12 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     }
 
 
-def _remember_shown(user_id, state):
+def _remember_shown(user_id, state, conversation):
     """Save this answer's outfits so the next message can give feedback on them. Each
     request starts empty, so without this the items are gone by then."""
     outfits = [{k: o.get(k) for k in ("title", "listing_ids", "closet_item_ids")} for o in state["outfits"]]
     ids = {i for o in outfits for i in o["listing_ids"]}
-    shown = {"at": int(time.time()), "outfits": outfits,
+    shown = {"at": int(time.time()), "conversation": conversation, "outfits": outfits,
              "listings": {i: l for i, l in state["listings"].items() if i in ids}}
     store.update_user(user_id, lambda record: record.update(last_shown=shown))
 
@@ -168,13 +171,23 @@ CATALOG_DOWN = ("Our live catalog was unavailable, so these results use placehol
                 "not real listings. Please try again in a bit.")
 
 
+# the reply already says the results aren't live: "placeholder", "sample data", "the
+# catalog is down / was unavailable". just "our catalog" or "a backup option" doesn't
+SAYS_CATALOG_DOWN = re.compile(
+    r"\bplaceholder\b|\bsample (data|listings)\b|\bbackup (data|dataset)\b"
+    r"|\b(catalog|shopify)\b[^.!?\n]{0,40}\b(unavailable|down|offline|unreachable|not available"
+    r"|couldn'?t be reached)\b", re.IGNORECASE)
+
+
 def _say_if_placeholder(text, state):
     """The prompt asks the model to say when results are backup data, but it doesn't always.
-    If any listing shown is placeholder data and the reply doesn't say so, add it."""
-    shown = list(state["listings"].values())
-    if not any(l.get("source") == "fallback_dataset" for l in shown):
+    If the outfits use placeholder data (or, with no outfits, any listing found does) and the
+    reply doesn't say so, add it. A fallback search whose results no outfit uses doesn't count."""
+    shown = {i for o in state["outfits"] for i in o.get("listing_ids", [])} if state["outfits"] \
+        else set(state["listings"])
+    if not any(state["listings"][i].get("source") == "fallback_dataset" for i in shown if i in state["listings"]):
         return text
-    if re.search(r"\b(catalog|placeholder|backup|sample data)\b", text, re.IGNORECASE):
+    if SAYS_CATALOG_DOWN.search(text):
         return text
     return f"{CATALOG_DOWN}\n\n{text}" if text else CATALOG_DOWN
 
