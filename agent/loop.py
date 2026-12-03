@@ -9,6 +9,12 @@ from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
 from .tools.search import conversation_budget
 
 MAX_TOOL_CALLS = 10
+# only one result of these can count (each replaces the last), so a second call in
+# the same step is never useful
+ONCE_PER_TURN = {"rank_products", "recommend_outfits"}
+# per request, matching the prompt. only calls that ran without an error count, and the
+# searches recommend_outfits runs itself for missing pieces are separate
+CALL_LIMITS = {"search_products": 2}
 
 
 def new_state():
@@ -51,14 +57,13 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         ctx["state"]["budget_max"] = conversation_budget(
             [*(history or []), {"role": "user", "content": user_message}])
 
-
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += history or []
     if uploads:
         user_message += f"\n\n(uploaded image ids: {', '.join(uploads)})"
     messages.append({"role": "user", "content": user_message})
 
-    trace, calls_made, hit_limit = [], 0, False
+    trace, calls_made, hit_limit, used = [], 0, False, {}
 
     # always load memory first ourselves. the model sometimes skips it, and then
     # the outfits come back with nothing from the user's closet
@@ -86,14 +91,29 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
             ],
         })
 
+        # the model often sends the same call twice side by side, e.g. two identical
+        # recommend_outfits. those run once and the copy gets the same result
+        ran = {}
         for tc in reply.tool_calls:
-            if calls_made >= max_tool_calls:
-                hit_limit = True
-                result = {"error": "tool call limit reached, answer with what you have"}
+            key = (tc.name, json.dumps(tc.args, sort_keys=True))
+            earlier = ran.get(key) or (ran.get(tc.name) if tc.name in ONCE_PER_TURN else None)
+            if earlier is not None:
+                result = {**earlier, "repeat": f"{tc.name} already ran in this step; this is that result"}
             else:
-                calls_made += 1
-                result = _run_tool(tc, tools, ctx, emit)
-            trace.append({"tool": tc.name, "args": tc.args, "ok": "error" not in result})
+                if calls_made >= max_tool_calls:
+                    hit_limit = True
+                    result = {"error": "tool call limit reached, answer with what you have"}
+                elif used.get(tc.name, 0) >= CALL_LIMITS.get(tc.name, max_tool_calls):
+                    result = {"error": f"{tc.name} already ran {CALL_LIMITS[tc.name]} times for this "
+                                       "request. use the listings you have; recommend_outfits finds "
+                                       "extras and missing pieces itself"}
+                else:
+                    calls_made += 1
+                    result = _run_tool(tc, tools, ctx, emit)
+                    ran[key] = ran[tc.name] = result
+                    if "error" not in result:
+                        used[tc.name] = used.get(tc.name, 0) + 1
+                trace.append({"tool": tc.name, "args": tc.args, "ok": "error" not in result})
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 
         if hit_limit:

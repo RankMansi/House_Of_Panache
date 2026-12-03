@@ -258,6 +258,49 @@ def test_retry_succeeds_second_time():
     assert result["search_source"] == "shopify" and len(result["listings"]) == 1
 
 
+def test_repeated_calls_in_one_step_run_once():
+    searches = []
+    tools = tools_with_search(lambda q, **kw: searches.append(q) or [listing(len(searches), 20)])
+    built = []
+    tools["recommend_outfits"] = lambda args, ctx: built.append(args) or {"outfits": []}
+    script = [[("search_products", {"query": "floral dress"}), ("search_products", {"query": "maxi dress"}),
+               ("search_products", {"query": "floral dress"})],
+              [("rank_products", {}), ("rank_products", {})],
+              [("recommend_outfits", {"extras": ["bag"]}), ("recommend_outfits", {"extras": ["accessory"]})],
+              "Here you go."]
+    result = run_agent("dresses under $100", "u1", FakeLLM(script), tools=tools)
+
+    assert searches == ["floral dress", "maxi dress"]  # different searches both run, the copy doesn't
+    assert built == [{"extras": ["bag"]}]
+    assert [t["tool"] for t in result["trace"]] == [
+        "retrieve_memory", "search_products", "search_products", "rank_products", "recommend_outfits"]
+
+
+def test_at_most_two_searches_run_per_request():
+    searches = []
+    tools = tools_with_search(lambda q, **kw: searches.append(q) or [listing(len(searches), 20)])
+    script = [[("search_products", {"query": "pink floral dress"}), ("search_products", {"query": "pastel dress"}),
+               ("search_products", {"query": "lightweight summer jacket"})],
+              [("search_products", {"query": "straw bag"})],
+              "Here you go."]
+    result = run_agent("dresses under $100", "u1", FakeLLM(script), tools=tools)
+
+    assert searches == ["pink floral dress", "pastel dress"]
+    blocked = [t for t in result["trace"] if t["tool"] == "search_products" and not t["ok"]]
+    assert [t["args"]["query"] for t in blocked] == ["lightweight summer jacket", "straw bag"]
+
+
+def test_a_search_that_errors_does_not_use_up_the_limit():
+    outcomes = iter([{"error": "ask the user first"}, {"source": "shopify", "listings": []},
+                     {"source": "shopify", "listings": []}, {"source": "shopify", "listings": []}])
+    tools = dict(TOOLS)
+    tools["search_products"] = lambda args, ctx: next(outcomes)
+    script = [[("search_products", {"query": "a"})], [("search_products", {"query": "b"})],
+              [("search_products", {"query": "c"})], [("search_products", {"query": "d"})], "done"]
+    result = run_agent("dresses", "u1", FakeLLM(script), tools=tools)
+    assert [t["ok"] for t in result["trace"] if t["tool"] == "search_products"] == [False, True, True, False]
+
+
 def test_tool_call_limit_stops_the_loop():
     endless = [[("retrieve_memory", {"query": "x"})]] * 50
     result = run_agent("loop forever", "u1", FakeLLM(endless), max_tool_calls=3)

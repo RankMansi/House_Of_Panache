@@ -79,6 +79,11 @@ Progress events sent to `on_progress` while it runs:
 
 ## How the pieces work
 
+- **Loop limits** (`agent/loop.py`): 10 tool calls per request, then the model must answer.
+  `search_products` runs at most twice per request (searches that return an error don't count,
+  and `recommend_outfits`' own searches for missing pieces are separate). Within one model step,
+  an identical repeated call runs once, and `rank_products` / `recommend_outfits` run at most
+  once; the copies get the first result without counting toward any limit.
 - **Store** (`agent/store.py`): one folder per user in `data/users/` with a `record.json`
   (style profile, preferences, feedback, closet) and the closet photos. Not committed to git.
 - **Vision and embeddings** (`agent/ai.py`): `analyze_style` and `analyze_closet` ask the vision
