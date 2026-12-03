@@ -23,6 +23,30 @@ def test_chat_returns_reply_and_saves_form_preferences(monkeypatch):
     assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "S"}
 
 
+def test_form_fields_left_out_are_kept_and_sent_empty_are_cleared(monkeypatch):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    chat = lambda **form: client.post("/chat", json={"user_id": "u1", "message": "hi", **form})
+
+    chat(budget_max=40, size="S")
+    chat()  # a client that doesn't send the form at all
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "S"}
+
+    chat(budget_max=None, size="M")  # the budget box emptied, size changed
+    assert store.load_user("u1")["preferences"] == {"size": "M"}
+
+    chat(budget_max=None, size="")  # both boxes emptied
+    assert store.load_user("u1")["preferences"] == {}
+    assert client.get("/users/u1").json()["preferences"] == {}
+
+
+def test_stream_clears_form_fields_too(monkeypatch):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": 40, "size": "S"})
+    with client.stream("POST", "/chat/stream", json={"user_id": "u1", "message": "hi", "size": ""}) as r:
+        list(r.iter_lines())
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40}
+
+
 def test_upload_closet_photo_through_chat_then_edit_and_delete(monkeypatch):
     monkeypatch.setattr(ai, "ask_json", lambda prompt, image=None: {
         "is_clothing": True, "category": "top", "type": "tee", "color": "white",
@@ -103,3 +127,41 @@ def test_feedback_and_delete_everything():
 def test_too_many_images_is_rejected():
     imgs = [{"data": PHOTO}] * 11
     assert client.post("/chat", json={"user_id": "u5", "message": "x", "images": imgs}).status_code == 400
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_an_emptied_budget_box_sent_as_a_string_clears_it(monkeypatch, empty):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": 40, "size": "S"})
+    r = client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": empty})
+    assert r.status_code == 200
+    assert store.load_user("u1")["preferences"] == {"size": "S"}
+
+
+def test_a_size_of_only_spaces_clears_the_saved_size(monkeypatch):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": 40, "size": "S"})
+    assert client.post("/chat", json={"user_id": "u1", "message": "hi", "size": "  "}).status_code == 200
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40}
+    client.post("/chat", json={"user_id": "u1", "message": "hi", "size": " M "})
+    assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "M"}
+
+
+@pytest.mark.parametrize("budget", [0, -10, "inf", "nan"])
+def test_a_budget_of_zero_or_less_is_rejected(monkeypatch, budget):
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["ok"]))
+    r = client.post("/chat", json={"user_id": "u1", "message": "hi", "budget_max": budget})
+    assert r.status_code == 422
+
+
+def test_the_model_sees_this_messages_form_budget_but_not_an_old_one():
+    store.update_user("u1", lambda r: r["preferences"].update(budget_max=30, size="S"))
+    c = {"user_id": "u1", "state": new_state(), "preferences": {}}
+    assert retrieve_memory({"query": "x"}, c)["preferences"] == {"size": "S"}
+    c = {"user_id": "u1", "state": new_state(), "preferences": {"budget_max": 80}}
+    assert retrieve_memory({"query": "x"}, c)["preferences"] == {"size": "S", "budget_max": 80}
+
+
+def test_feedback_that_names_nothing_is_rejected():
+    r = client.post("/feedback", json={"user_id": "u1", "rating": "down"})
+    assert r.status_code == 400 and store.load_user("u1")["feedback"] == []

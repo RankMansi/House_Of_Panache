@@ -58,7 +58,8 @@ TOOL_SCHEMAS = [
         "Search live secondhand listings. Budget and secondhand are enforced in code.",
         {
             "query": {"type": "string", "description": "style description, e.g. 'y2k denim jacket'"},
-            "budget_max": {"type": "number", "description": "max price per item in USD"},
+            "budget_max": {"type": "number", "description": "the user's budget in USD for one whole outfit "
+                           "(everything they would buy for it). only pass a budget the user gave"},
             "image_id": {"type": "string", "description": "optional inspiration photo to search by"},
             "limit": {"type": "integer", "description": "how many listings, default 10"},
         },
@@ -81,7 +82,21 @@ TOOL_SCHEMAS = [
         {
             "listing_ids": {"type": "array", "items": {"type": "string"}},
             "occasion": {"type": "string"},
+            "extras": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["outerwear", "bag", "accessory"]},
+                "description": "finishing pieces that suit the occasion (e.g. a bag and sunglasses "
+                               "for a day out). filled from the closet first, then from listings "
+                               "already found, then a quick search of its own. pass [] if none fit",
+            },
+            "single_item": {
+                "type": "boolean",
+                "description": "true when the user asked for one specific item (like 'a white tee'), "
+                               "not an outfit or look. each result is then just that listing plus "
+                               "closet pieces it goes with: nothing else is bought or searched for",
+            },
         },
+        ["extras"],
     ),
     _tool(
         "save_feedback",
@@ -89,8 +104,10 @@ TOOL_SCHEMAS = [
         "Only call this when the user says they like or dislike something.",
         {
             "rating": {"type": "string", "enum": ["up", "down"]},
-            "listing_ids": {"type": "array", "items": {"type": "string"}},
-            "outfit_title": {"type": "string"},
+            "listing_ids": {"type": "array", "items": {"type": "string"},
+                            "description": "the listings they mean, from this answer or last_shown_outfits"},
+            "outfit_title": {"type": "string",
+                             "description": "e.g. 'Outfit 2'. its items are looked up when listing_ids is empty"},
             "note": {"type": "string", "description": "what they said, in a few words"},
         },
         ["rating"],

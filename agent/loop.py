@@ -2,12 +2,21 @@
 results back, repeat until it answers or hits the tool call limit."""
 import json
 import re
+import time
 
+from . import store
 from .llm import ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
+from .tools.search import asks_budget, conversation_budget
 
 MAX_TOOL_CALLS = 10
+# only one result of these can count (each replaces the last), so a second call in
+# the same step is never useful
+ONCE_PER_TURN = {"rank_products", "recommend_outfits"}
+# per request, matching the prompt. only calls that ran without an error count, and the
+# searches recommend_outfits runs itself for missing pieces are separate
+CALL_LIMITS = {"search_products": 2}
 
 
 def new_state():
@@ -20,6 +29,7 @@ def new_state():
         "outfits": [],
         "budget_max": None,
         "search_source": None,
+        "catalog_down": False,  # a search in this request fell back to the backup data
         "feedback": [],
     }
 
@@ -38,9 +48,20 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     emit = on_progress or (lambda event: None)
     ctx = {"user_id": user_id, "uploads": uploads or {}, "state": new_state(),
            "preferences": preferences or {}, "shopping_request": user_message,
-           "shopping_history": [m["content"] for m in (history or []) if m["role"] == "user"]}
+           "shopping_history": [m["content"] for m in (history or []) if m["role"] == "user"],
+           # asked once already? then search with whatever answer the user gave
+           "asked_budget": any(asks_budget(m.get("content"))
+                               for m in (history or []) if m["role"] == "assistant")}
+    # this conversation's budget: the form, else what the user said in the chat. a budget
+    # saved from an earlier conversation never applies on its own
+    # last_shown is saved per user, not per chat. the chat's first message tells this
+    # conversation's answers apart from another's
+    ctx["conversation"] = (ctx["shopping_history"] or [user_message])[0]
+    ctx["chat_budget"] = conversation_budget([*(history or []), {"role": "user", "content": user_message}])
     if ctx["preferences"].get("budget_max") is not None:
         ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
+    else:
+        ctx["state"]["budget_max"] = ctx["chat_budget"]
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += history or []
@@ -48,7 +69,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         user_message += f"\n\n(uploaded image ids: {', '.join(uploads)})"
     messages.append({"role": "user", "content": user_message})
 
-    trace, calls_made, hit_limit = [], 0, False
+    trace, calls_made, hit_limit, used = [], 0, False, {}
 
     # always load memory first ourselves. the model sometimes skips it, and then
     # the outfits come back with nothing from the user's closet
@@ -76,14 +97,32 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
             ],
         })
 
+        # the model often sends the same call twice side by side, e.g. two identical
+        # recommend_outfits. those run once and the copy gets the same result
+        ran = {}
         for tc in reply.tool_calls:
-            if calls_made >= max_tool_calls:
-                hit_limit = True
-                result = {"error": "tool call limit reached, answer with what you have"}
+            key = (tc.name, json.dumps(tc.args, sort_keys=True))
+            earlier = ran.get(key) or (ran.get(tc.name) if tc.name in ONCE_PER_TURN else None)
+            if earlier is not None:
+                result = {**earlier, "repeat": f"{tc.name} already ran in this step; this is that result"}
             else:
-                calls_made += 1
-                result = _run_tool(tc, tools, ctx, emit)
-            trace.append({"tool": tc.name, "args": tc.args, "ok": "error" not in result})
+                if calls_made >= max_tool_calls:
+                    hit_limit = True
+                    result = {"error": "tool call limit reached, answer with what you have"}
+                elif used.get(tc.name, 0) >= CALL_LIMITS.get(tc.name, max_tool_calls):
+                    # a blocked call still counts toward the limit, or a model that keeps
+                    # asking would loop forever
+                    calls_made += 1
+                    result = {"error": f"{tc.name} already ran {CALL_LIMITS[tc.name]} times for this "
+                                       "request. use the listings you have; recommend_outfits finds "
+                                       "extras and missing pieces itself"}
+                else:
+                    calls_made += 1
+                    result = _run_tool(tc, tools, ctx, emit)
+                    ran[key] = ran[tc.name] = result
+                    if "error" not in result:
+                        used[tc.name] = used.get(tc.name, 0) + 1
+                trace.append({"tool": tc.name, "args": tc.args, "ok": "error" not in result})
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 
         if hit_limit:
@@ -93,14 +132,26 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
 
     emit({"type": "done"})
     state = ctx["state"]
+    if state["outfits"]:
+        _remember_shown(user_id, state, ctx["conversation"])
     return {
-        "reply": _drop_fake_links(reply.content or "", state),
+        "reply": _say_if_placeholder(_drop_fake_links(reply.content or "", state), state),
         "outfits": _outfit_cards(state),
         "listings": list(state["listings"].values()),
         "search_source": state["search_source"],
         "trace": trace,
         "hit_tool_limit": hit_limit,
     }
+
+
+def _remember_shown(user_id, state, conversation):
+    """Save this answer's outfits so the next message can give feedback on them. Each
+    request starts empty, so without this the items are gone by then."""
+    outfits = [{k: o.get(k) for k in ("title", "listing_ids", "closet_item_ids")} for o in state["outfits"]]
+    ids = {i for o in outfits for i in o["listing_ids"]}
+    shown = {"at": int(time.time()), "conversation": conversation, "outfits": outfits,
+             "listings": {i: l for i, l in state["listings"].items() if i in ids}}
+    store.update_user(user_id, lambda record: record.update(last_shown=shown))
 
 
 def _run_tool(tc, tools, ctx, emit):
@@ -114,6 +165,31 @@ def _run_tool(tc, tools, ctx, emit):
         result = {"error": f"{tc.name} failed: {e}"}
     emit({"type": "tool_end", "tool": tc.name, "ok": "error" not in result})
     return result
+
+
+CATALOG_DOWN = ("Our live catalog was unavailable, so these results use placeholder sample data, "
+                "not real listings. Please try again in a bit.")
+
+
+# the reply already says the results aren't live: "placeholder", "sample data", "the
+# catalog is down / was unavailable". just "our catalog" or "a backup option" doesn't
+SAYS_CATALOG_DOWN = re.compile(
+    r"\bplaceholder\b|\bsample (data|listings)\b|\bbackup (data|dataset)\b"
+    r"|\b(catalog|shopify)\b[^.!?\n]{0,40}\b(unavailable|down|offline|unreachable|not available"
+    r"|couldn'?t be reached)\b", re.IGNORECASE)
+
+
+def _say_if_placeholder(text, state):
+    """The prompt asks the model to say when results are backup data, but it doesn't always.
+    If the outfits use placeholder data (or, with no outfits, any listing found does) and the
+    reply doesn't say so, add it. A fallback search whose results no outfit uses doesn't count."""
+    shown = {i for o in state["outfits"] for i in o.get("listing_ids", [])} if state["outfits"] \
+        else set(state["listings"])
+    if not any(state["listings"][i].get("source") == "fallback_dataset" for i in shown if i in state["listings"]):
+        return text
+    if SAYS_CATALOG_DOWN.search(text):
+        return text
+    return f"{CATALOG_DOWN}\n\n{text}" if text else CATALOG_DOWN
 
 
 def _drop_fake_links(text, state):
@@ -133,12 +209,14 @@ def _outfit_cards(state):
     real ones from search and never something the model typed."""
     cards = []
     for o in state["outfits"]:
+        listings = [state["listings"][i] for i in o.get("listing_ids", []) if i in state["listings"]]
         cards.append({
             "title": o.get("title", ""),
             "why": o.get("why", ""),
             "closet_items": [state["closet_items"][i] for i in o.get("closet_item_ids", [])
                              if i in state["closet_items"]],
-            "listings": [state["listings"][i] for i in o.get("listing_ids", [])
-                         if i in state["listings"]],
+            "listings": listings,
+            "total_price": round(sum(l["price"] for l in listings), 2),  # closet pieces are free
+            "budget_max": state.get("budget_max"),
         })
     return cards

@@ -3,7 +3,7 @@ import pytest
 from agent import ai, run_agent, store
 from agent.llm import DEMO_SCRIPT, FakeLLM
 from agent.tools import TOOLS
-from agent.tools.search import search_products
+from agent.tools.search import asks_budget, conversation_budget, search_products
 from agent.tools.shopify import CatalogError, _to_listing
 
 
@@ -13,9 +13,16 @@ def listing(i, price, condition=("secondhand",)):
             "condition": list(condition), "available": True, "source": "shopify"}
 
 
-def tools_with_search(fake_search):
+def tools_with_search(fake_search, budget_question_done=True):
+    """Most tests are about something else, so by default the budget question was
+    already asked earlier in the conversation and search goes ahead."""
+    def search(args, ctx):
+        if budget_question_done:
+            ctx["asked_budget"] = True
+        return search_products(args, ctx, _search=fake_search)
+
     tools = dict(TOOLS)
-    tools["search_products"] = lambda args, ctx: search_products(args, ctx, _search=fake_search)
+    tools["search_products"] = search
     return tools
 
 
@@ -34,8 +41,108 @@ def test_full_run_calls_tools_in_order():
 def test_budget_and_secondhand_are_enforced_in_code():
     found = [listing(1, 20), listing(2, 80), listing(3, 10, condition=("new",))]
     tools = tools_with_search(lambda q, **kw: found)
-    result = run_agent("tops", "u1", FakeLLM(DEMO_SCRIPT), tools=tools)
+    result = run_agent("tops", "u1", FakeLLM(DEMO_SCRIPT), tools=tools, preferences={"budget_max": 50})
     assert [l["id"] for l in result["listings"]] == ["s1"]
+
+
+def test_asks_for_a_budget_before_searching():
+    calls = []
+    tools = tools_with_search(lambda q, **kw: calls.append(q) or [listing(1, 20)], budget_question_done=False)
+    script = [[("search_products", {"query": "y2k top"})], "What's your budget for this outfit?"]
+    result = run_agent("find me a y2k top", "u1", FakeLLM(script), tools=tools)
+    assert calls == [] and result["listings"] == [] and result["outfits"] == []
+    assert result["trace"][-1]["tool"] == "search_products" and result["trace"][-1]["ok"] is False
+
+
+@pytest.mark.parametrize("request_text, history", [
+    ("find me a y2k top, budget doesn't matter", []),
+    ("find me a y2k top, no budget", []),
+    ("no budget", [{"role": "user", "content": "find me a y2k top"},
+                   {"role": "assistant", "content": "What's your budget for this outfit?"}]),
+    ("hmm idk", [{"role": "user", "content": "find me a y2k top"},
+                 {"role": "assistant", "content": "What's your budget for this outfit?"}]),
+])
+def test_searches_once_budget_is_waived_or_already_asked(request_text, history):
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20), listing(2, 80)], budget_question_done=False)
+    result = run_agent(request_text, "u1", FakeLLM(DEMO_SCRIPT), tools=tools, history=history)
+    # the script passes budget_max 50, which the user never gave, so it's ignored
+    assert [l["id"] for l in result["listings"]] == ["s1", "s2"]
+    assert result["outfits"][0]["budget_max"] is None
+
+
+def test_budget_the_user_gave_is_used():
+    found = [listing(1, 20), listing(2, 80)]
+    tools = tools_with_search(lambda q, **kw: found, budget_question_done=False)
+    result = run_agent("y2k tops under $50", "u1", FakeLLM(DEMO_SCRIPT), tools=tools)
+    assert [l["id"] for l in result["listings"]] == ["s1"]
+    assert result["outfits"][0]["budget_max"] == 50 and result["outfits"][0]["total_price"] == 20
+
+
+def test_budget_saved_in_an_earlier_conversation_is_not_applied():
+    calls = []
+    tools = tools_with_search(lambda q, **kw: calls.append(q) or [listing(1, 20), listing(2, 35)],
+                              budget_question_done=False)
+    run_agent("a y2k tee", "u1", FakeLLM(DEMO_SCRIPT), tools=tools, preferences={"budget_max": 30})
+    assert store.load_user("u1")["preferences"]["budget_max"] == 30  # kept for the form
+
+    calls.clear()
+    script = [[("search_products", {"query": "dress"})], "What's your budget for this outfit?"]
+    result = run_agent("a full outfit for a wedding", "u1", FakeLLM(script), tools=tools)
+    assert calls == [] and result["trace"][-1]["ok"] is False  # asks instead of using $30
+
+
+ASKED = {"role": "assistant", "content": "What's your budget for this outfit?"}
+
+
+@pytest.mark.parametrize("history, message, budget", [
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "around $70", 70),
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "70", 70),
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "maybe 60ish", 60),
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED, {"role": "user", "content": "$70"},
+      {"role": "assistant", "content": "Here are three outfits."}], "show me more", 70),
+    ([{"role": "user", "content": "brunch outfit under 80 dollars"},
+      {"role": "assistant", "content": "Here are three outfits."}], "actually no budget", None),
+    ([{"role": "user", "content": "an outfit for brunch, size 8"},
+      {"role": "assistant", "content": "Here are three outfits."}], "show me more", None),
+])
+def test_budget_comes_from_the_conversation_even_if_the_model_omits_it(history, message, budget):
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
+    script = [[("search_products", {"query": "top"})], [("recommend_outfits", {"extras": []})], "ok"]
+    result = run_agent(message, "u1", FakeLLM(script), tools=tools, history=history)
+    assert result["outfits"][0]["budget_max"] == budget
+
+
+OUTFITS_REPLY = {"role": "assistant", "content": "Here are three outfits, all within your $120 budget. "
+                                              "Want me to find more?"}
+
+
+@pytest.mark.parametrize("history, message, budget", [
+    # answers that mention the budget aren't the budget question, so a count isn't a budget
+    ([{"role": "user", "content": "a wedding outfit, $120"}, OUTFITS_REPLY], "can you show 2 more?", 120),
+    ([{"role": "user", "content": "a wedding outfit, $120"}, OUTFITS_REPLY], "3", 120),
+    # "doesn't matter" about something else keeps the budget
+    ([{"role": "user", "content": "brunch look under 80"}, OUTFITS_REPLY], "the color doesn't matter", 80),
+    ([{"role": "user", "content": "budget is 60"}, OUTFITS_REPLY], "whatever looks good with jeans", 60),
+    ([{"role": "user", "content": "budget is 60"}, OUTFITS_REPLY], "I don't mind wearing heels", 60),
+    # but it does clear the budget as an answer to the budget question, or when it names the price
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "doesn't matter", None),
+    ([{"role": "user", "content": "budget is 60"}, OUTFITS_REPLY], "actually I don't care about the price", None),
+    # counts, units and sizes aren't amounts
+    ([], "show me about 3 options for a date night", None),
+    ([], "something I can wear for up to 5 hours", None),
+    ([{"role": "user", "content": "need boots"},
+      {"role": "assistant", "content": "What's your budget and shoe size?"}], "size 8", None),
+    ([{"role": "user", "content": "need boots"},
+      {"role": "assistant", "content": "What's your budget and shoe size?"}], "about 90, size 8", 90),
+])
+def test_budget_ignores_numbers_and_phrases_that_arent_about_it(history, message, budget):
+    assert conversation_budget([*history, {"role": "user", "content": message}]) == budget
+
+
+def test_an_answer_mentioning_the_budget_is_not_the_budget_question():
+    assert asks_budget("What's your budget for this outfit?")
+    assert asks_budget("How much do you want to spend? You can say no budget.")
+    assert not asks_budget(OUTFITS_REPLY["content"])
 
 
 @pytest.mark.parametrize("use_embeddings", [True, False])
@@ -71,7 +178,7 @@ def test_current_request_changes_which_eligible_listing_leads(monkeypatch, use_e
               [("rank_products", {})], [("recommend_outfits", {})], "Here are your picks."]
 
     for request, first_id in [("Find a jacket", "s1"), (alternate, "s2")]:
-        result = run_agent(request, "u1", FakeLLM(script), tools=tools)
+        result = run_agent(request, "u1", FakeLLM(script), tools=tools, preferences={"budget_max": 50})
         assert {item["id"] for item in result["listings"]} == {"s1", "s2"}
         assert result["outfits"][0]["listings"][0]["id"] == first_id
 
@@ -150,7 +257,7 @@ def test_follow_up_keeps_exclusion_until_user_allows_it():
 
 def test_search_distinguishes_unknown_style_from_known_exclusion():
     found = [dict(listing(1, 20), title="Oversized jacket"), dict(listing(2, 20), title="Wool jacket")]
-    context = {"shopping_request": "No oversized jackets.", "state": {"listings": {}}}
+    context = {"shopping_request": "No oversized jackets.", "state": {"listings": {}}, "asked_budget": True}
     result = search_products({"query": "jacket"}, context, _search=lambda q, **kw: found)
 
     assert [item["id"] for item in result["listings"]] == ["s2"]
@@ -164,7 +271,8 @@ def test_retries_once_then_uses_fallback():
         attempts.append(1)
         raise CatalogError("down")
 
-    result = run_agent("denim jacket", "u1", FakeLLM(DEMO_SCRIPT), tools=tools_with_search(broken))
+    result = run_agent("denim jacket", "u1", FakeLLM(DEMO_SCRIPT), tools=tools_with_search(broken),
+                       preferences={"budget_max": 50})
     assert len(attempts) == 2
     assert result["search_source"] == "fallback_dataset"
     assert all(l["price"] <= 50 for l in result["listings"])
@@ -181,6 +289,97 @@ def test_retry_succeeds_second_time():
 
     result = run_agent("tops", "u1", FakeLLM(DEMO_SCRIPT), tools=tools_with_search(flaky))
     assert result["search_source"] == "shopify" and len(result["listings"]) == 1
+
+
+def test_repeated_calls_in_one_step_run_once():
+    searches = []
+    tools = tools_with_search(lambda q, **kw: searches.append(q) or [listing(len(searches), 20)])
+    built = []
+    tools["recommend_outfits"] = lambda args, ctx: built.append(args) or {"outfits": []}
+    script = [[("search_products", {"query": "floral dress"}), ("search_products", {"query": "maxi dress"}),
+               ("search_products", {"query": "floral dress"})],
+              [("rank_products", {}), ("rank_products", {})],
+              [("recommend_outfits", {"extras": ["bag"]}), ("recommend_outfits", {"extras": ["accessory"]})],
+              "Here you go."]
+    result = run_agent("dresses under $100", "u1", FakeLLM(script), tools=tools)
+
+    assert searches == ["floral dress", "maxi dress"]  # different searches both run, the copy doesn't
+    assert built == [{"extras": ["bag"]}]
+    assert [t["tool"] for t in result["trace"]] == [
+        "retrieve_memory", "search_products", "search_products", "rank_products", "recommend_outfits"]
+
+
+def test_at_most_two_searches_run_per_request():
+    searches = []
+    tools = tools_with_search(lambda q, **kw: searches.append(q) or [listing(len(searches), 20)])
+    script = [[("search_products", {"query": "pink floral dress"}), ("search_products", {"query": "pastel dress"}),
+               ("search_products", {"query": "lightweight summer jacket"})],
+              [("search_products", {"query": "straw bag"})],
+              "Here you go."]
+    result = run_agent("dresses under $100", "u1", FakeLLM(script), tools=tools)
+
+    assert searches == ["pink floral dress", "pastel dress"]
+    blocked = [t for t in result["trace"] if t["tool"] == "search_products" and not t["ok"]]
+    assert [t["args"]["query"] for t in blocked] == ["lightweight summer jacket", "straw bag"]
+
+
+def test_a_search_that_errors_does_not_use_up_the_limit():
+    outcomes = iter([{"error": "ask the user first"}, {"source": "shopify", "listings": []},
+                     {"source": "shopify", "listings": []}, {"source": "shopify", "listings": []}])
+    tools = dict(TOOLS)
+    tools["search_products"] = lambda args, ctx: next(outcomes)
+    script = [[("search_products", {"query": "a"})], [("search_products", {"query": "b"})],
+              [("search_products", {"query": "c"})], [("search_products", {"query": "d"})], "done"]
+    result = run_agent("dresses", "u1", FakeLLM(script), tools=tools)
+    assert [t["ok"] for t in result["trace"] if t["tool"] == "search_products"] == [False, True, True, False]
+
+
+def test_feedback_on_the_last_answer_finds_its_items_and_changes_later_ranking():
+    def shown(i, title, price):
+        return dict(listing(i, price), id=f"s{i}", title=title)
+
+    first = [shown(1, "Wool trench coat", 40), shown(2, "Floral slip dress", 30)]
+    tools = tools_with_search(lambda q, **kw: first)
+    store.update_user("u1", lambda r: r["closet"].append(
+        {"item_id": "c1", "category": "shoes", "type": "boots", "color": "black",
+         "style_tags": [], "description": "black boots", "embedding": None}))
+    script = [[("search_products", {"query": "coat"})], [("rank_products", {})],
+              [("recommend_outfits", {"listing_ids": ["s1", "s2"], "extras": []})], "Here are two outfits."]
+    result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools)
+    assert [o["title"] for o in result["outfits"]] == ["Outfit 1", "Outfit 2"]
+
+    # next message: a new request, so the coat is no longer in this request's listings
+    history = [{"role": "user", "content": "an outfit under $100"},
+               {"role": "assistant", "content": result["reply"]}]
+    memory = []
+    tools = dict(TOOLS)
+    tools["retrieve_memory"] = lambda args, ctx: memory.append(TOOLS["retrieve_memory"](args, ctx)) or memory[-1]
+    script = [[("save_feedback", {"rating": "down", "outfit_title": "outfit 1", "note": "too formal"})], "Noted!"]
+    run_agent("I don't like outfit 1, too formal", "u1", FakeLLM(script), tools=tools, history=history)
+
+    assert [o["title"] for o in memory[0]["last_shown_outfits"]] == ["Outfit 1", "Outfit 2"]
+    saved = store.load_user("u1")["feedback"][-1]
+    assert saved["listing_ids"] == ["s1"] and saved["titles"] == ["Wool trench coat"]
+    assert saved["closet_item_ids"] == ["c1"] and saved["note"] == "too formal"
+
+    # later, a similar coat ranks below an otherwise equal pick
+    later = [shown(7, "Long wool trench coat", 40), shown(8, "Cropped denim jacket", 40)]
+    tools = tools_with_search(lambda q, **kw: later)
+    script = [[("search_products", {"query": "jacket"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": []})], "Here you go."]
+    result = run_agent("some outerwear under $100", "u1", FakeLLM(script), tools=tools)
+    assert [o["listings"][0]["id"] for o in result["outfits"]] == ["s8", "s7"]
+
+
+def test_feedback_that_matches_nothing_says_so():
+    script = [[("save_feedback", {"rating": "up", "outfit_title": "Outfit 9"})], "ok"]
+    tools = dict(TOOLS)
+    results = []
+    tools["save_feedback"] = lambda args, ctx: results.append(TOOLS["save_feedback"](args, ctx)) or results[-1]
+    run_agent("loved outfit 9", "u1", FakeLLM(script), tools=tools)
+    # no items and no note: nothing worth saving, and the model is told why
+    assert results[0]["saved"] is False and "couldn't tell" in results[0]["note"]
+    assert store.load_user("u1")["feedback"] == []
 
 
 def test_tool_call_limit_stops_the_loop():
@@ -219,3 +418,164 @@ def test_made_up_links_are_removed_from_the_reply():
     result = run_agent("tops", "u1", FakeLLM(script), tools=tools)
     assert "example.com/999" not in result["reply"] and "fake.shop" not in result["reply"]
     assert "this top" in result["reply"] and "[the real one](https://example.com/1)" in result["reply"]
+
+
+def test_catalog_down_outfits_say_so_and_use_no_placeholder_fillers():
+    def broken(q, **kw):
+        raise CatalogError("down")
+
+    script = [[("search_products", {"query": "top"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": ["bag", "outerwear"]})], "Here are your outfits!"]
+    result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert result["search_source"] == "fallback_dataset"
+    assert result["outfits"] and all(len(o["listings"]) == 1 for o in result["outfits"])
+    assert result["reply"].startswith("Our live catalog was unavailable")
+
+
+def test_reply_that_already_mentions_the_catalog_is_left_alone():
+    def broken(q, **kw):
+        raise CatalogError("down")
+
+    script = [[("search_products", {"query": "top"})], "The live catalog is down, here's sample data."]
+    result = run_agent("a top under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert result["reply"] == "The live catalog is down, here's sample data."
+
+
+def test_blocked_searches_count_toward_the_tool_call_limit():
+    llm = FakeLLM([[("search_products", {"query": f"q{n}"})] for n in range(100)])
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
+    result = run_agent("dresses under $100", "u1", llm, tools=tools)
+    assert result["hit_tool_limit"] is True
+    # 10 calls ran or were blocked, the 11th hit the limit and the model had to answer
+    assert llm.turn == 10 and len(result["trace"]) == 11
+
+
+@pytest.mark.parametrize("message, kept", [
+    ("an outfit for my 30th birthday", None),   # a number, but not money
+    ("an outfit in size 30", None),
+    ("an outfit for $30", 30),
+    ("an outfit, can spend about 30", 30),
+])
+def test_only_money_the_user_gave_counts_as_a_budget(message, kept):
+    ctx = {"shopping_request": message, "state": {"listings": {}, "budget_max": None}, "asked_budget": True,
+           "chat_budget": conversation_budget([{"role": "user", "content": message}])}
+    out = search_products({"query": "dress", "budget_max": 30}, ctx, _search=lambda q, **kw: [])
+    assert ctx["state"]["budget_max"] == kept
+    assert ("ignored budget_max" in out.get("note", "")) == (kept is None)
+
+
+def test_a_plain_number_answering_the_budget_question_counts():
+    history = [{"role": "user", "content": "a dress for a wedding"},
+               {"role": "assistant", "content": "What's your budget for this outfit?"}]
+    seen = []
+    tools = tools_with_search(lambda q, **kw: seen.append(kw["budget_max"]) or [listing(1, 20)])
+    script = [[("search_products", {"query": "dress", "budget_max": 60})], "ok"]
+    run_agent("60", "u1", FakeLLM(script), history=history, tools=tools)
+    assert seen == [60]
+
+
+def show_last(listings, conversation="tops under $50"):
+    store.update_user("u1", lambda r: r.update(last_shown={
+        "at": 0, "conversation": conversation,
+        "outfits": [{"title": "Outfit 1", "listing_ids": [l["id"] for l in listings]}],
+        "listings": {l["id"]: l for l in listings}}))
+
+
+@pytest.mark.parametrize("message", ["show me 2 more", "something else please", "any other options?",
+                                     "none of these", "show me more"])
+def test_more_leaves_out_what_the_last_answer_showed(message):
+    old, new = listing(1, 20), listing(2, 25)
+    show_last([old])
+    history = [{"role": "user", "content": "tops under $50"}, {"role": "assistant", "content": "Here you go."}]
+    script = [[("search_products", {"query": "top"})], "ok"]
+    result = run_agent(message, "u1", FakeLLM(script), history=history,
+                       tools=tools_with_search(lambda q, **kw: [old, new]))
+    assert [l["id"] for l in result["listings"]] == ["s2"]
+
+
+def test_more_shows_earlier_items_when_nothing_else_is_left():
+    old = listing(1, 20)
+    show_last([old])
+    history = [{"role": "user", "content": "tops under $50"}, {"role": "assistant", "content": "Here you go."}]
+    script = [[("search_products", {"query": "top"})], "ok"]
+    result = run_agent("show me more", "u1", FakeLLM(script), history=history,
+                       tools=tools_with_search(lambda q, **kw: [old]))
+    assert [l["id"] for l in result["listings"]] == ["s1"]
+
+
+def test_no_missing_piece_searches_after_the_catalog_fails(monkeypatch):
+    attempts = []
+
+    def broken(q, **kw):
+        attempts.append(q)
+        raise CatalogError("timed out")
+
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", broken)  # recommend_outfits' own searches use it
+    script = [[("search_products", {"query": "top"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": ["bag", "outerwear"]})], "ok"]
+    run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert attempts == ["top", "top"]  # the main search and its one retry, nothing after
+
+
+@pytest.mark.parametrize("message", ["can you make it more formal", "more casual please", "I can spend more",
+                                     "use my black jeans instead", "something else to pair with it",
+                                     "what else goes with the tee?", "make it cheaper"])
+def test_follow_ups_that_dont_ask_for_new_items_keep_the_last_answers(message):
+    old, new = listing(1, 20), listing(2, 25)
+    show_last([old])
+    history = [{"role": "user", "content": "tops under $50"}, {"role": "assistant", "content": "Here you go."}]
+    script = [[("search_products", {"query": "top"})], "ok"]
+    result = run_agent(message, "u1", FakeLLM(script), history=history,
+                       tools=tools_with_search(lambda q, **kw: [old, new]))
+    assert [l["id"] for l in result["listings"]] == ["s1", "s2"]
+
+
+def test_an_answer_from_another_conversation_isnt_left_out():
+    old, new = listing(1, 20), listing(2, 25)
+    show_last([old], conversation="a dress for a wedding")
+    history = [{"role": "user", "content": "tops"},
+               {"role": "assistant", "content": "What's your budget for this outfit?"}]
+    script = [[("search_products", {"query": "top"})], "ok"]
+    result = run_agent("$40, show me other options", "u1", FakeLLM(script), history=history,
+                       tools=tools_with_search(lambda q, **kw: [old, new]))
+    assert [l["id"] for l in result["listings"]] == ["s1", "s2"]
+
+
+def test_the_last_answer_is_saved_with_its_conversation():
+    tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
+    history = [{"role": "user", "content": "tops under $50"}, {"role": "assistant", "content": "Which style?"}]
+    run_agent("y2k", "u1", FakeLLM(DEMO_SCRIPT), history=history, tools=tools)
+    assert store.load_user("u1")["last_shown"]["conversation"] == "tops under $50"
+
+
+def test_a_catalog_that_recovers_is_searched_again_and_not_called_down(monkeypatch):
+    calls = []
+
+    def flaky(q, **kw):
+        calls.append(q)
+        if len(calls) <= 2:  # the first search and its retry fail
+            raise CatalogError("timed out")
+        if "shoes" in q:
+            return [dict(listing(9, 30), title="Brown ankle boots")]
+        return [dict(listing(1, 20), title="Striped tee"), dict(listing(2, 25), title="Flare jeans")]
+
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", flaky)
+    script = [[("search_products", {"query": "top"})], [("search_products", {"query": "striped tee"})],
+              [("rank_products", {"listing_ids": ["s1", "s2", "s9"]})],
+              [("recommend_outfits", {"listing_ids": ["s1"], "extras": []})], "I searched our catalog for you."]
+    result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(flaky))
+    assert "shoes" in calls  # the missing shoes were searched for once the catalog was back
+    assert [l["id"] for l in result["outfits"][0]["listings"]] == ["s1", "s2", "s9"]
+    assert not result["reply"].startswith("Our live catalog was unavailable")
+
+
+def test_mentioning_the_catalog_doesnt_hide_that_it_was_down():
+    def broken(q, **kw):
+        raise CatalogError("down")
+
+    script = [[("search_products", {"query": "top"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": []})], "I searched our catalog, here's a backup option."]
+    result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert result["reply"].startswith("Our live catalog was unavailable")

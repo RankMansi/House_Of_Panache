@@ -1,6 +1,7 @@
 """search_products: the tool the agent calls. Wraps the Shopify search with
 one retry, a fallback dataset, and the budget/secondhand checks."""
 import json
+import re
 from pathlib import Path
 
 from .categories import guess_category
@@ -17,13 +18,126 @@ def _fallback_search(query, limit):
     return (hits or items)[:limit]
 
 
+def _user_said(amount, ctx):
+    """True if the user gave this amount as money in this conversation: "$40", "under 40",
+    "40 dollars", or a plain number answering the budget question. Other numbers
+    ("30th birthday", "size 10", "2 more") don't count."""
+    texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
+    said = {float(next(g for g in m.groups() if g)) for t in texts for m in MONEY.finditer(_clean(t))}
+    if ctx.get("chat_budget") is not None:
+        said.add(float(ctx["chat_budget"]))
+    return float(amount) in said
+
+
+# saying there's no budget, anywhere in the chat
+NO_BUDGET = re.compile(
+    r"\b(no|any|without a|without|flexible|open|unlimited)\s+(budget|price|price range|limit)\b"
+    r"|\b(price|budget|cost)\s+(doesn'?t|does not|don'?t|do not)\s+matter\b"
+    r"|\b(don'?t|do not)\s+(care|mind)\s+(about\s+)?(the\s+)?(price|cost|budget)\b")
+# phrases that only mean "no budget" when they answer the budget question. on their own
+# they're about something else ("the color doesn't matter", "whatever looks good")
+NO_BUDGET_ANSWER = re.compile(
+    r"\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b"
+    r"|\bidk\b|\bno idea\b|\banything\b|\bnone\b")
+
+# a follow-up asking for different items than the last answer showed: "2 more", "show me
+# more", "other options", "something else", "none of these". not "more formal", "spend more",
+# "use my jeans instead" or "something else to pair with it"
+_NEW_THINGS = r"(options?|ones|outfits?|looks?|ideas?|choices|picks|pieces|items|suggestions)"
+ASKS_FOR_NEW = re.compile(
+    rf"\b(\d+|two|three|four|five|a few|a couple) more\b"
+    rf"|\b(show|give|find|get) me (some )?more\b\s*(?:$|[.!?,]|please\b|{_NEW_THINGS}\b)"
+    rf"|\bmore {_NEW_THINGS}\b|\bmore like (this|these|that|those)\b"
+    rf"|\b(other|different|new|alternative|fresh) {_NEW_THINGS}\b|\balternatives\b"
+    rf"|\b(something|anything) (else|different)\b(?!\s+(to|that|which|for|with|i|goes|go)\b)"
+    rf"|\bnone of (these|those|them)\b")
+
+_AMOUNT = r"(\d+(?:\.\d+)?)"
+# a number followed by one of these counts something else: "about 3 options", "under 5 minutes"
+_NOT_MONEY = (r"(?!\s*(?:%|percent|options?|outfits?|looks?|items?|pieces?|ideas?|more|minutes?|mins?"
+              r"|hours?|hrs?|days?|weeks?|months?|years?|yrs?|degrees?|inch(?:es)?|in\b|cm|ft|feet|lbs?"
+              r"|kg|sizes?|pairs?|colou?rs?|of\b|x\b)\b)")
+MONEY = re.compile(
+    rf"\$\s*{_AMOUNT}"
+    rf"|\b{_AMOUNT}\s*(?:dollars|bucks|usd)\b"
+    rf"|\b(?:under|below|less than|max|maximum|up to|budget(?: is| of)?|around|about|spend|"
+    rf"spend about|spend around)\s+{_AMOUNT}\b{_NOT_MONEY}")
+BARE_AMOUNT = re.compile(rf"^\D{{0,20}}?{_AMOUNT}\s*(?:ish)?\D{{0,20}}$")
+SIZE = re.compile(r"\b(size|sz|us|uk|eu)\b")
+
+
+def _clean(text):
+    # "1,200" is one number, but "about 90, size 8" keeps its comma
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", (text or "").lower()).replace("’", "'")
+
+
+def asks_budget(text):
+    """True if an assistant message asks the user about their budget. Answers that just
+    mention it ("all within your $70 budget. Want more?") don't count."""
+    questions = re.findall(r"[^.!?\n]*\?", _clean(text))
+    return any(re.search(r"\b(budget|spend|price range)\b", q) for q in questions)
+
+
+def conversation_budget(messages):
+    """The budget the user gave in this conversation, latest first, or None.
+
+    messages: [{"role", "content"}] oldest first, ending with the current user message.
+    A plain number counts when it answers the assistant asking about the budget.
+    Saying the budget doesn't matter clears an earlier one."""
+    budget, asked = None, False
+    for m in messages:
+        text = _clean(m.get("content"))
+        if m.get("role") == "assistant":
+            asked = asks_budget(text)
+            continue
+        amounts = [float(next(g for g in match.groups() if g)) for match in MONEY.finditer(text)]
+        if not amounts and asked and not SIZE.search(text):
+            bare = BARE_AMOUNT.match(text.strip())
+            amounts = [float(bare.group(1))] if bare and _plain_amount(text, bare) else []
+        if amounts:
+            budget = amounts[-1]
+        elif NO_BUDGET.search(text) or (asked and NO_BUDGET_ANSWER.search(text)):
+            budget = None
+        asked = False
+    return budget
+
+
+def _plain_amount(text, bare):
+    """The bare number isn't followed by a count or unit word ("2 more", "3 options")."""
+    return re.match(_NOT_MONEY, text[bare.end(1):]) is not None
+
+
+def _should_ask_budget(ctx):
+    """Ask once per conversation, unless the user already said there's no budget."""
+    if ctx["state"].get("budget_checked") or ctx.get("asked_budget"):
+        return False
+    texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
+    return not any(NO_BUDGET.search(_clean(t)) for t in texts)
+
+
 def search_products(args, ctx, _search=None):
     search = _search or shopify_search
     query = args.get("query", "")
-    budget = args.get("budget_max", ctx["state"].get("budget_max"))
+    # user_budget covers one whole outfit. budget caps the price of each listing in this search
+    user_budget = ctx["state"].get("budget_max")
+    budget, budget_note = user_budget, None
+    asked = args.get("budget_max")
+    if asked is not None:
+        if _user_said(asked, ctx):
+            user_budget = budget = float(asked)
+        elif user_budget is not None and asked <= user_budget:
+            budget = float(asked)  # a lower cap for this search only
+        else:  # the model makes up budgets the user never gave
+            budget_note = f"ignored budget_max {asked:g}: the user didn't give that budget"
     form_budget = (ctx.get("preferences") or {}).get("budget_max")
     if form_budget is not None:  # the budget in the form is a hard cap, the model can't raise it
         budget = min(budget, form_budget) if budget is not None else form_budget
+        user_budget = min(user_budget, form_budget) if user_budget is not None else form_budget
+    if user_budget is None and _should_ask_budget(ctx):
+        return {"error": "no budget yet. don't search: ask the user, in one short question, what "
+                         "they want to spend on the whole outfit (they can say no budget), then stop",
+                "ask_user": "What's your budget for this outfit?"}
+    ctx["state"]["budget_checked"] = True
     limit = min(int(args.get("limit") or 10), 20)
     image_b64 = ctx.get("uploads", {}).get(args.get("image_id"))
 
@@ -31,11 +145,13 @@ def search_products(args, ctx, _search=None):
     for attempt in range(2):  # first try + one retry
         try:
             listings = search(query, budget_max=budget, limit=limit, image_b64=image_b64)
+            ctx["state"]["catalog_down"] = False  # it's back: missing pieces can search again
             break
         except CatalogError as e:
             note = str(e)
     if listings is None:
         source = "fallback_dataset"
+        ctx["state"]["catalog_down"] = True  # the missing-piece searches won't wait on it again
         listings = _fallback_search(query, limit)
         note = f"live catalog unavailable ({note}), using the backup dataset"
 
@@ -53,8 +169,21 @@ def search_products(args, ctx, _search=None):
             continue
         kept.append(l)
 
+    # "show me 2 more": leave out what the last answer in this conversation showed, unless
+    # nothing else is left. only when the user asks for more or different things: "make it
+    # cheaper" or "purple is fine after all" may want them back. a new conversation can too
+    last = ctx["state"].get("last_shown") or {}
+    shown = last.get("listings") or {}
+    same_chat = ctx.get("shopping_history") and last.get("conversation") == ctx.get("conversation")
+    if shown and same_chat and ASKS_FOR_NEW.search(_clean(ctx.get("shopping_request"))):
+        fresh = [l for l in kept if l["id"] not in shown]
+        if fresh and len(fresh) < len(kept):
+            seen = f"left out {len(kept) - len(fresh)} listings the last answer already showed"
+            note = f"{note}. {seen}" if note else seen
+            kept = fresh
+
     state = ctx["state"]
-    state["budget_max"] = budget
+    state["budget_max"] = user_budget
     state["search_source"] = source
     for l in kept:
         state["listings"][l["id"]] = l
@@ -68,6 +197,8 @@ def search_products(args, ctx, _search=None):
     if exclusions:
         limitation = "Exclusions use listing titles. Attributes missing from a title are unverified."
         note = f"{note}. {limitation}" if note else limitation
+    if budget_note:
+        note = f"{note}. {budget_note}" if note else budget_note
     if note:
         out["note"] = note
     return out

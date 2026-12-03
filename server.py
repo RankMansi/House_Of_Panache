@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from agent import ai, run_agent, store
 from agent.ai import image_type
@@ -42,10 +42,22 @@ class Image(BaseModel):
 class ChatRequest(BaseModel):
     user_id: str
     message: str
-    budget_max: Optional[float] = None
+    budget_max: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)  # 0, inf, nan: 422
     size: Optional[str] = None
     history: List[Dict] = Field(default_factory=list)   # earlier turns: [{"role": "user", "content": "..."}]
     images: List[Image] = Field(default_factory=list)   # moodboard screenshot or closet photos
+
+    @field_validator("budget_max", mode="before")
+    @classmethod
+    def _empty_budget(cls, value):
+        # an emptied number box often arrives as "" (or spaces). it means "clear the budget"
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("size", mode="before")
+    @classmethod
+    def _clean_size(cls, value):
+        # "  " is an emptied box, same as "": it clears the saved size
+        return value.strip() if isinstance(value, str) else value
 
 
 class FeedbackRequest(BaseModel):
@@ -89,11 +101,21 @@ def _history(history):
             for m in history[-20:] if m.get("role") in ("user", "assistant")]
 
 
+def _prefs(req):
+    """Form values for this message. A field left out keeps what's saved; a field sent
+    empty (null or "") clears it."""
+    prefs = {}
+    for name in ("budget_max", "size"):
+        if name in req.model_fields_set:
+            value = getattr(req, name)
+            prefs[name] = None if value == "" else value
+    return prefs
+
+
 def _run(req, on_progress=None):
     uploads = _uploads(req.images)  # check the photos before anything else
-    prefs = {"budget_max": req.budget_max, "size": req.size}
     return run_agent(req.message, req.user_id, make_llm(), history=_history(req.history),
-                     uploads=uploads, on_progress=on_progress, preferences=prefs)
+                     uploads=uploads, on_progress=on_progress, preferences=_prefs(req))
 
 
 def _closet(user_id):
@@ -132,9 +154,8 @@ def chat_stream(req: ChatRequest):
 
     def work():
         try:
-            prefs = {"budget_max": req.budget_max, "size": req.size}
             result = run_agent(req.message, req.user_id, make_llm(), history=_history(req.history),
-                               uploads=uploads, on_progress=events.put, preferences=prefs)
+                               uploads=uploads, on_progress=events.put, preferences=_prefs(req))
             result["closet"] = _closet(req.user_id)
             events.put({"type": "result", **result})
         except Exception as e:

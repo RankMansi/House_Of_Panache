@@ -27,6 +27,11 @@ Only `user_id` and `message` are required. Send closet photos or a moodboard scr
 `images` (max 10, about 6 MB each) and say what they are in the message, e.g. "add these to
 my closet" or "this is my moodboard".
 
+`budget_max` and `size` are saved to the user's preferences. Leave a field out to keep
+what's saved; send it as `null` or `""` to clear it. So a form that always sends both
+fields clears a value when the user empties its box. A value of only spaces counts as empty.
+A `budget_max` of 0 or less, or infinity or NaN, is rejected with a 422.
+
 Response:
 
 ```json
@@ -37,13 +42,20 @@ Response:
               "listings": [{"id": "...", "title": "...", "price": 24.49, "currency": "USD",
                             "image_url": "https://...", "url": "https://store.com/...",
                             "seller": "Ragstock", "condition": ["secondhand"],
-                            "available": true, "source": "shopify"}]}],
+                            "available": true, "source": "shopify"}],
+              "total_price": 24.49, "budget_max": 50}],
  "listings": [...],
  "search_source": "shopify | fallback_dataset | null",
  "trace": [{"tool": "retrieve_memory", "args": {...}, "ok": true}],
  "hit_tool_limit": false,
  "closet": [{"item_id": "...", "...": "...", "photo_url": "/closet/mansi-test/c1a2b3c4/photo"}]}
 ```
+
+`budget_max` is the budget for one whole outfit, not per item. Send it on every message of a
+conversation, or leave it out and the agent uses what the user said in the chat or asks.
+The last form value is saved (see `GET /users/{user_id}` → `preferences`) so you can pre-fill
+the form, but it isn't applied unless you send it. `total_price` is what the
+listings in that outfit add up to (closet pieces are free) and stays within `budget_max`.
 
 `outfits` can be empty (for example when the agent asks a follow-up question). Then just
 show `reply`. Prices and links in the cards come straight from the search results, not from
@@ -83,7 +95,10 @@ Use `fetch` and read the body stream. `EventSource` won't work because this is a
  "listing_ids": ["..."], "titles": ["Vintage denim jacket"], "note": "optional"}
 ```
 
-`rating` is `"up"` or `"down"`. A thumbs-down listing ranks lower next time.
+`rating` is `"up"` or `"down"`. A thumbs-down listing ranks lower next time. A request with
+no `listing_ids`, `titles` or `note` is rejected with a 400. The same rating on the same
+listings and titles within 2 minutes, with no new note, repeats the latest entry (a double
+click) and is saved once; a note the latest entry lacked is added to it.
 
 ## User data
 

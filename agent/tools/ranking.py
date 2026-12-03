@@ -6,11 +6,68 @@ and the evals can check it. The model's job is to explain the result, not to do 
 from .. import ai
 from .categories import NEEDS, guess_category, item_category, words
 from .exclusions import matches_exclusion, request_exclusions
+from .memory import disliked_listing_ids
+from .search import search_products
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
 W_REQUEST = 0.75
+W_FEEDBACK = 0.3   # liked-minus-disliked similarity, so roughly +/-0.15 for a close match
+RECENT_FEEDBACK = 20
+SIMILAR = 0.5      # similarity at which a reason says "like something you liked"
 NEUTRALS = {"black", "white", "grey", "gray", "beige", "cream", "navy", "denim", "tan", "brown", "ivory"}
 MAX_OUTFITS = 3
+# finishing pieces the model can ask for when they suit the occasion. never required
+EXTRA_SLOTS = ("outerwear", "bag", "accessory")
+# request words that say nothing about which listing fits better
+FILLER_WORDS = {"the", "and", "for", "with", "under", "need", "want", "some", "something", "outfit",
+                "outfits", "look", "looks", "find", "budget", "can", "you", "what", "wear", "dollars"}
+# a missing piece cheaper than this is almost never the thing itself (stickers, laces,
+# samples). accessories are exempt, a $3 thrifted belt is real
+MIN_PIECE_PRICE = 5
+# what to search for when nothing covers a slot
+SLOT_QUERY = {"top": "top", "bottom": "pants", "dress": "dress", "shoes": "shoes",
+              "outerwear": "light jacket", "bag": "bag", "accessory": "accessories"}
+
+
+def _is_placeholder(listing):
+    return listing.get("source") == "fallback_dataset"
+
+
+def _search_slot(slot, ctx, price_cap=None, fit_words=frozenset(), occasion=""):
+    """Look for listings for an outfit slot that neither the closet nor the earlier searches
+    cover. The model searches for the main piece but rarely for the pieces around it.
+    price_cap: what's left of the outfit budget after the cheapest main piece.
+    fit_words: words from the request, occasion and style profile, used to pick the best match.
+    occasion: searched with the slot when given ("wedding shoes"), else the user's style."""
+    state = ctx["state"]
+    if state.get("catalog_down"):
+        return []  # each search would wait out the catalog again, and backup data can't fill a piece
+    profile = state.get("style_profile") or {}
+    lead = [occasion] if occasion else (profile.get("tags") or [])[:2]
+    query = " ".join(lead + [SLOT_QUERY[slot]])
+    before, source, budget = set(state["listings"]), state.get("search_source"), state.get("budget_max")
+    args = {"query": query, "limit": 10}
+    if price_cap is not None:
+        args["budget_max"] = price_cap
+    try:
+        found = search_products(args, ctx)
+    except Exception:
+        found = {}
+    # the main search's source is the one the user is told about, and a lower cap
+    # for this one piece must not shrink the outfit budget
+    state["search_source"], state["budget_max"] = source, budget
+    keep = []
+    if found.get("source") == "shopify":  # placeholder backup data never fills a piece
+        keep = [l["id"] for l in found.get("listings", []) if guess_category(l["title"]) == slot
+                and (slot == "accessory" or l["price"] >= MIN_PIECE_PRICE)]
+        # the best match for the request and occasion first. among equal matches the cheaper
+        # one wins, so a supporting piece isn't $175 pumps next to a $12 tee
+        order = {i: n for n, i in enumerate(keep)}
+        keep.sort(key=lambda i: (-len(fit_words & set(words(state["listings"][i]["title"]))),
+                                 state["listings"][i]["price"], order[i]))
+    for i in set(state["listings"]) - before - set(keep):
+        del state["listings"][i]  # only what an outfit can use reaches the frontend
+    return keep
 
 
 def _profile_words(profile):
@@ -36,7 +93,9 @@ def _similarities(titles, references):
     return {}
 
 
-def _style_scores(listings, profile, request, exclusions):
+def _style_scores(listings, profile, request, exclusions, feedback_refs=()):
+    """Returns ((score, matched words) per listing, similarities by reference text).
+    feedback_refs are embedded in the same call so feedback costs no extra request."""
     profile = profile or {}
     profile_words = _profile_words(profile)
     profile_text = profile.get("summary") or " ".join(sorted(profile_words))
@@ -45,7 +104,7 @@ def _style_scores(listings, profile, request, exclusions):
     titles = [listing["title"] for listing in listings]
     title_words = [set(words(title)) for title in titles]
     shared_words = set.intersection(*title_words)
-    similarities = _similarities(titles, [profile_text, request])
+    similarities = _similarities(titles, [profile_text, request, *feedback_refs])
     saved_matches = similarities.get(profile_text)
     request_matches = similarities.get(request)
     if saved_matches:
@@ -69,10 +128,38 @@ def _style_scores(listings, profile, request, exclusions):
 
     # A request that matches every candidate equally leaves the saved preferences in charge.
     if len(set(request_scores)) <= 1:
-        return zip(saved_scores, hits)
+        return list(zip(saved_scores, hits)), similarities
     weight = W_REQUEST if profile_text else 1
-    return ((weight * current + (1 - weight) * saved, matched)
-            for current, saved, matched in zip(request_scores, saved_scores, hits))
+    return [(weight * current + (1 - weight) * saved, matched)
+            for current, saved, matched in zip(request_scores, saved_scores, hits)], similarities
+
+
+def _content_words(text):
+    return {w for w in words(text) if len(w) > 2 and not w.isdigit()}
+
+
+def _closest(index, title, refs, similarities):
+    """How close a listing is to the nearest of refs (0..1), and which ref that is.
+    Embedding similarity when available, otherwise shared words."""
+    best, which = 0.0, None
+    for ref in refs:
+        if ref in similarities:
+            score = similarities[ref][index]
+        else:
+            a, b = _content_words(title), _content_words(ref)
+            score = len(a & b) / len(a | b) if a | b else 0.0
+        if score > best:
+            best, which = score, ref
+    return best, which
+
+
+def _feedback_refs(feedback):
+    """Titles from recent thumbs up and thumbs down, newest last."""
+    liked, disliked = [], []
+    for entry in feedback[-RECENT_FEEDBACK:]:
+        bucket = liked if entry.get("rating") == "up" else disliked
+        bucket.extend(t for t in entry.get("titles") or [] if t)
+    return list(dict.fromkeys(liked)), list(dict.fromkeys(disliked))
 
 
 def rank_products(args, ctx):
@@ -93,12 +180,13 @@ def rank_products(args, ctx):
     for item in state.get("closet_items", {}).values():
         c = item_category(item)
         owned[c] = owned.get(c, 0) + 1
-    disliked = {i for f in state.get("feedback", []) if f.get("rating") == "down"
-                for i in f.get("listing_ids", [])}
+    disliked = disliked_listing_ids(state.get("feedback", []))
+    liked_refs, disliked_refs = _feedback_refs(state.get("feedback", []))
 
     ranked = []
-    style_scores = _style_scores(chosen, state.get("style_profile"), request, exclusions)
-    for l, (style, hits) in zip(chosen, style_scores):
+    style_scores, similarities = _style_scores(chosen, state.get("style_profile"), request, exclusions,
+                                               liked_refs + disliked_refs)
+    for index, (l, (style, hits)) in enumerate(zip(chosen, style_scores)):
         category = guess_category(l["title"])
         price = max(0.0, 1 - l["price"] / budget)
         have = owned.get(category, 0)
@@ -112,6 +200,14 @@ def rank_products(args, ctx):
         reasons.append(f"${l['price']:.0f} of ${budget:.0f} budget")
         if category and have == 0:
             reasons.append(f"no {category} in the closet yet")
+        # items like ones the user liked move up, like ones they disliked move down
+        like, like_ref = _closest(index, l["title"], liked_refs, similarities)
+        dislike, dislike_ref = _closest(index, l["title"], disliked_refs, similarities)
+        score += W_FEEDBACK * (like - dislike)
+        if like >= SIMILAR and like > dislike:
+            reasons.append(f"similar to something they liked ({like_ref[:40]})")
+        elif dislike >= SIMILAR and dislike > like:
+            reasons.append(f"similar to something they disliked ({dislike_ref[:40]})")
         if l["id"] in disliked:
             score -= 0.3
             reasons.append("user disliked this one before")
@@ -144,7 +240,19 @@ def recommend_outfits(args, ctx):
     ranked = state.get("ranked") or [{"id": i, "category": guess_category(l["title"])}
                                      for i, l in listings.items()]
     category_of = {r["id"]: r.get("category") for r in ranked}
+    for i, listing in listings.items():
+        category_of.setdefault(i, guess_category(listing["title"]))
+    # a single item ("a white tee") is shown with closet pieces it goes with, but nothing
+    # else is bought for it. extras: [] alone can't say this, it also means "no extras suit"
+    single = bool(args.get("single_item"))
+    extras = [] if single else [s for s in dict.fromkeys(args.get("extras") or []) if s in EXTRA_SLOTS]
     order = [i for i in (args.get("listing_ids") or [r["id"] for r in ranked]) if i in listings]
+    if extras and not args.get("listing_ids"):
+        # listings found for the extras finish an outfit, they don't lead one
+        order = [i for i in order if category_of.get(i) not in extras] or order
+    budget = state.get("budget_max")  # what the user will spend on one whole outfit
+    if budget is not None:
+        order = [i for i in order if listings[i]["price"] <= budget]
     if not order:
         state["outfits"] = []
         return {"outfits": [], "note": "no eligible listings to build outfits from"}
@@ -156,32 +264,89 @@ def recommend_outfits(args, ctx):
         attributes = [item.get("color", ""), *item.get("style_tags", [])]
         if not any(matches_exclusion(closet_exclusions, attribute, category) for attribute in attributes):
             by_category.setdefault(category, []).append(item)
+
     want = _profile_words(state.get("style_profile"))
     occasion = (args.get("occasion") or "").strip()
     excluded_words = {word for attribute, _ in closet_exclusions for word in words(attribute)}
     request_words = (set(words(request)) | set(words(occasion))) - excluded_words
+    fit_words = {w for w in request_words | want if len(w) > 2 and not w.isdigit()} - FILLER_WORDS
 
-    outfits, used = [], {}
+    def can_fill(i):
+        # placeholder backup data can be shown when it's all there is, but never fills a piece
+        return i in listings and not _is_placeholder(listings[i])
+
+    # slots the outfits need (shoes, say) or the model asked for, that nothing covers yet
+    needed = [s for lid in order[:MAX_OUTFITS]
+              for s in NEEDS.get(category_of.get(lid), []) if s != "outerwear"]
+    ranked = list(ranked)
+    price_cap = None
+    if budget is not None:
+        price_cap = budget - min(listings[i]["price"] for i in order[:MAX_OUTFITS])
+    for slot in [] if single else dict.fromkeys(needed + extras):
+        if by_category.get(slot) or any(category_of.get(r["id"]) == slot and can_fill(r["id"]) for r in ranked):
+            continue
+        if price_cap is not None and price_cap <= 0:
+            break  # the main pieces use up the whole budget
+        for i in _search_slot(slot, ctx, price_cap, fit_words, occasion):
+            listings[i] = state["listings"][i]
+            category_of[i] = slot
+            ranked.append({"id": i, "category": slot})
+
+    # items the user turned down: never used to fill a piece. (they can still lead an
+    # outfit if the model picks them, after rank_products has scored them down)
+    disliked = disliked_listing_ids(state.get("feedback", []))
+    outfits, used, used_listings = [], {}, set()
     for lid in order[:MAX_OUTFITS]:
         listing = listings[lid]
-        category = category_of.get(lid) or guess_category(listing["title"]) or "accessory"
+        # a listing whose kind the title doesn't say ("Garment dyed heavyweight" with no item
+        # word) gets nothing required around it: a guess could pair a top with a top
+        category = category_of.get(lid)
         closet_ids, extra_ids, missing, pieces = [], [], [], []
         pairing_words = want | set(words(listing["title"]))
-        for slot in NEEDS[category]:
+        required = [s for s in NEEDS.get(category, []) if s != "outerwear"]
+        # outerwear next to a dress comes from the closet only, unless the model asked for it
+        optional = ["outerwear"] if "outerwear" in NEEDS.get(category, []) else []
+        optional = [s for s in dict.fromkeys(optional + extras) if s != category and s not in required]
+
+        def options_for(slot):
+            # other listings for this slot, best ranked first, preferring ones that
+            # aren't already in an earlier outfit
+            options = [i for i in (r["id"] for r in ranked)
+                       if category_of.get(i) == slot and i != lid and can_fill(i) and i not in disliked]
+            return ([i for i in options if i not in used_listings]
+                    + [i for i in options if i in used_listings])
+
+        # closet pieces are free, so they go first
+        to_buy = []
+        for slot in required + optional:
             item = _pick(by_category.get(slot, []), pairing_words, request_words, used)
             if item:
                 closet_ids.append(item["item_id"])
                 used[item["item_id"]] = used.get(item["item_id"], 0) + 1
                 pieces.append(item.get("description") or item.get("type", slot))
-                continue
-            # nothing in the closet for this slot. try another listing we found
-            fill = next((r["id"] for r in ranked if r.get("category") == slot and r["id"] != lid
-                         and r["id"] in listings and r["id"] not in extra_ids), None)
-            if fill and slot != "outerwear":
-                extra_ids.append(fill)
-            elif slot != "outerwear":  # outerwear is a nice-to-have
-                missing.append(slot)
+            elif not single and (slot in required or slot in extras):
+                to_buy.append(slot)
 
+        # then buy what's left within the budget. required pieces first, each leaving
+        # enough for the cheapest option of the required pieces after it. extras only
+        # get what remains, and an extra nobody can fill is skipped, not reported missing
+        left = None if budget is None else budget - listing["price"]
+        need = [s for s in to_buy if s in required]
+        over_budget = []
+        for slot in to_buy:
+            options = [i for i in options_for(slot) if i not in extra_ids]
+            reserve = sum(min((listings[i]["price"] for i in options_for(s)), default=0)
+                          for s in need[need.index(slot) + 1:]) if slot in need else 0
+            fill = next((i for i in options if left is None or listings[i]["price"] <= left - reserve), None)
+            if fill:
+                extra_ids.append(fill)
+                if left is not None:
+                    left -= listings[fill]["price"]
+            elif slot in required:
+                (over_budget if options else missing).append(slot)
+        used_listings.update([lid, *extra_ids])
+
+        total = round(sum(listings[i]["price"] for i in [lid, *extra_ids]), 2)
         why = listing["title"][:60]
         if pieces:
             why += " with your " + " and your ".join(pieces)
@@ -189,9 +354,24 @@ def recommend_outfits(args, ctx):
             why += ", plus " + " and ".join(listings[i]["title"][:40] for i in extra_ids)
         if missing:
             why += f". You'd still need {' and '.join(missing)} to finish it"
+        if over_budget:
+            why += (f". You'd still need {' and '.join(over_budget)}; "
+                    f"none found fit the rest of the ${budget:g} budget")
         title = f"Outfit {len(outfits) + 1}" + (f" for {occasion}" if occasion else "")
+        # every listing with its real price and category. pieces found here never appeared
+        # in a search result the model saw, so without this it guesses prices and categories
+        bought = [{"id": i, "title": listings[i]["title"][:80], "price": listings[i]["price"],
+                   "category": category_of.get(i) or "other"} for i in [lid, *extra_ids]]
         outfits.append({"title": title, "closet_item_ids": closet_ids,
-                        "listing_ids": [lid] + extra_ids, "why": why + "."})
+                        "listing_ids": [lid] + extra_ids, "listings": bought,
+                        "total": total, "why": why + "."})
 
     state["outfits"] = outfits
-    return {"outfits": outfits}
+    out = {"outfits": outfits,
+           "prices": "use only the prices and categories in each outfit's listings and its total"}
+    if budget is not None:
+        out["budget"] = f"${budget:g} for everything bought for one outfit; each total is within it"
+    if any(_is_placeholder(listings[i]) for o in outfits for i in o["listing_ids"]):
+        out["note"] = ("the live catalog was unavailable, so some pieces are placeholder backup data. "
+                       "tell the user")
+    return out

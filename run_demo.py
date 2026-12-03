@@ -35,7 +35,8 @@ def main():
     uploads = {Path(f).stem: base64.b64encode(Path(f).read_bytes()).decode() for f in a.photos}
 
     result = run_agent(message, user_id=a.user, llm=llm, uploads=uploads,
-                       on_progress=show_progress, preferences={"budget_max": a.budget})
+                       on_progress=show_progress,
+                       preferences={"budget_max": a.budget} if a.budget is not None else {})
 
     print("\n" + result["reply"])
     print(f"\nsearch source: {result['search_source']}")
