@@ -6,7 +6,7 @@ import re
 from .llm import ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
-from .tools.search import conversation_budget
+from .tools.search import asks_budget, conversation_budget
 
 MAX_TOOL_CALLS = 10
 # only one result of these can count (each replaces the last), so a second call in
@@ -47,7 +47,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
            "preferences": preferences or {}, "shopping_request": user_message,
            "shopping_history": [m["content"] for m in (history or []) if m["role"] == "user"],
            # asked once already? then search with whatever answer the user gave
-           "asked_budget": any("budget" in (m.get("content") or "").lower()
+           "asked_budget": any(asks_budget(m.get("content"))
                                for m in (history or []) if m["role"] == "assistant")}
     # this conversation's budget: the form, else what the user said in the chat. a budget
     # saved from an earlier conversation never applies on its own

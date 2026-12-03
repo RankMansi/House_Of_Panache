@@ -25,19 +25,41 @@ def _user_said(amount, ctx):
     return float(amount) in said
 
 
+# saying there's no budget, anywhere in the chat
 NO_BUDGET = re.compile(
     r"\b(no|any|without a|without|flexible|open|unlimited)\s+(budget|price|price range|limit)\b"
     r"|\b(price|budget|cost)\s+(doesn'?t|does not|don'?t|do not)\s+matter\b"
-    r"|\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b")
-
+    r"|\b(don'?t|do not)\s+(care|mind)\s+(about\s+)?(the\s+)?(price|cost|budget)\b")
+# phrases that only mean "no budget" when they answer the budget question. on their own
+# they're about something else ("the color doesn't matter", "whatever looks good")
+NO_BUDGET_ANSWER = re.compile(
+    r"\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b"
+    r"|\bidk\b|\bno idea\b|\banything\b|\bnone\b")
 
 _AMOUNT = r"(\d+(?:\.\d+)?)"
+# a number followed by one of these counts something else: "about 3 options", "under 5 minutes"
+_NOT_MONEY = (r"(?!\s*(?:%|percent|options?|outfits?|looks?|items?|pieces?|ideas?|more|minutes?|mins?"
+              r"|hours?|hrs?|days?|weeks?|months?|years?|yrs?|degrees?|inch(?:es)?|in\b|cm|ft|feet|lbs?"
+              r"|kg|sizes?|pairs?|colou?rs?|of\b|x\b)\b)")
 MONEY = re.compile(
     rf"\$\s*{_AMOUNT}"
     rf"|\b{_AMOUNT}\s*(?:dollars|bucks|usd)\b"
     rf"|\b(?:under|below|less than|max|maximum|up to|budget(?: is| of)?|around|about|spend|"
-    rf"spend about|spend around)\s+{_AMOUNT}\b")
+    rf"spend about|spend around)\s+{_AMOUNT}\b{_NOT_MONEY}")
 BARE_AMOUNT = re.compile(rf"^\D{{0,20}}?{_AMOUNT}\s*(?:ish)?\D{{0,20}}$")
+SIZE = re.compile(r"\b(size|sz|us|uk|eu)\b")
+
+
+def _clean(text):
+    # "1,200" is one number, but "about 90, size 8" keeps its comma
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", (text or "").lower()).replace("’", "'")
+
+
+def asks_budget(text):
+    """True if an assistant message asks the user about their budget. Answers that just
+    mention it ("all within your $70 budget. Want more?") don't count."""
+    questions = re.findall(r"[^.!?\n]*\?", _clean(text))
+    return any(re.search(r"\b(budget|spend|price range)\b", q) for q in questions)
 
 
 def conversation_budget(messages):
@@ -48,28 +70,33 @@ def conversation_budget(messages):
     Saying the budget doesn't matter clears an earlier one."""
     budget, asked = None, False
     for m in messages:
-        text = (m.get("content") or "").lower().replace(",", "").replace("’", "'")
+        text = _clean(m.get("content"))
         if m.get("role") == "assistant":
-            asked = "budget" in text
+            asked = asks_budget(text)
             continue
         amounts = [float(next(g for g in match.groups() if g)) for match in MONEY.finditer(text)]
-        if not amounts and asked:
+        if not amounts and asked and not SIZE.search(text):
             bare = BARE_AMOUNT.match(text.strip())
-            amounts = [float(bare.group(1))] if bare else []
+            amounts = [float(bare.group(1))] if bare and _plain_amount(text, bare) else []
         if amounts:
             budget = amounts[-1]
-        elif NO_BUDGET.search(text):
+        elif NO_BUDGET.search(text) or (asked and NO_BUDGET_ANSWER.search(text)):
             budget = None
         asked = False
     return budget
 
 
+def _plain_amount(text, bare):
+    """The bare number isn't followed by a count or unit word ("2 more", "3 options")."""
+    return re.match(_NOT_MONEY, text[bare.end(1):]) is not None
+
+
 def _should_ask_budget(ctx):
-    """Ask once per conversation, unless the user already said budget doesn't matter."""
+    """Ask once per conversation, unless the user already said there's no budget."""
     if ctx["state"].get("budget_checked") or ctx.get("asked_budget"):
         return False
     texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
-    return not any(NO_BUDGET.search((t or "").lower().replace("’", "'")) for t in texts)
+    return not any(NO_BUDGET.search(_clean(t)) for t in texts)
 
 
 def search_products(args, ctx, _search=None):

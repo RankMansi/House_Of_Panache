@@ -109,7 +109,10 @@ Progress events sent to `on_progress` while it runs:
   unless the user said budget doesn't matter or the assistant already asked earlier in the chat.
   The loop sets each conversation's budget from the form, else from the chat
   (`conversation_budget`: "$70", "under 70", "70 dollars", or a plain number answering the
-  budget question; "no budget" clears it). A budget saved from an earlier conversation is
+  budget question; "no budget" clears it). Only an assistant question about the budget counts
+  as asking (`asks_budget`), not an answer that mentions it, and phrases like "doesn't matter" or
+  "whatever" only clear the budget when they answer that question. Numbers followed by a count
+  or unit ("3 options", "5 hours") and sizes aren't read as amounts. A budget saved from an earlier conversation is
   never applied on its own, so a $30 budget set for a tee doesn't cap a later wedding outfit.
 - **Color and style exclusions**: requests such as “no red or blue jackets” filter matching listing
   titles and known closet attributes. “Except my Y2K trousers” applies only to owned pieces.

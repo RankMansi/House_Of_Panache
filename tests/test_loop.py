@@ -3,7 +3,7 @@ import pytest
 from agent import ai, run_agent, store
 from agent.llm import DEMO_SCRIPT, FakeLLM
 from agent.tools import TOOLS
-from agent.tools.search import search_products
+from agent.tools.search import asks_budget, conversation_budget, search_products
 from agent.tools.shopify import CatalogError, _to_listing
 
 
@@ -110,6 +110,39 @@ def test_budget_comes_from_the_conversation_even_if_the_model_omits_it(history, 
     script = [[("search_products", {"query": "top"})], [("recommend_outfits", {"extras": []})], "ok"]
     result = run_agent(message, "u1", FakeLLM(script), tools=tools, history=history)
     assert result["outfits"][0]["budget_max"] == budget
+
+
+OUTFITS_REPLY = {"role": "assistant", "content": "Here are three outfits, all within your $120 budget. "
+                                              "Want me to find more?"}
+
+
+@pytest.mark.parametrize("history, message, budget", [
+    # answers that mention the budget aren't the budget question, so a count isn't a budget
+    ([{"role": "user", "content": "a wedding outfit, $120"}, OUTFITS_REPLY], "can you show 2 more?", 120),
+    ([{"role": "user", "content": "a wedding outfit, $120"}, OUTFITS_REPLY], "3", 120),
+    # "doesn't matter" about something else keeps the budget
+    ([{"role": "user", "content": "brunch look under 80"}, OUTFITS_REPLY], "the color doesn't matter", 80),
+    ([{"role": "user", "content": "budget is 60"}, OUTFITS_REPLY], "whatever looks good with jeans", 60),
+    ([{"role": "user", "content": "budget is 60"}, OUTFITS_REPLY], "I don't mind wearing heels", 60),
+    # but it does clear the budget as an answer to the budget question, or when it names the price
+    ([{"role": "user", "content": "an outfit for brunch"}, ASKED], "doesn't matter", None),
+    ([{"role": "user", "content": "budget is 60"}, OUTFITS_REPLY], "actually I don't care about the price", None),
+    # counts, units and sizes aren't amounts
+    ([], "show me about 3 options for a date night", None),
+    ([], "something I can wear for up to 5 hours", None),
+    ([{"role": "user", "content": "need boots"},
+      {"role": "assistant", "content": "What's your budget and shoe size?"}], "size 8", None),
+    ([{"role": "user", "content": "need boots"},
+      {"role": "assistant", "content": "What's your budget and shoe size?"}], "about 90, size 8", 90),
+])
+def test_budget_ignores_numbers_and_phrases_that_arent_about_it(history, message, budget):
+    assert conversation_budget([*history, {"role": "user", "content": message}]) == budget
+
+
+def test_an_answer_mentioning_the_budget_is_not_the_budget_question():
+    assert asks_budget("What's your budget for this outfit?")
+    assert asks_budget("How much do you want to spend? You can say no budget.")
+    assert not asks_budget(OUTFITS_REPLY["content"])
 
 
 @pytest.mark.parametrize("use_embeddings", [True, False])
