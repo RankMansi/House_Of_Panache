@@ -1,4 +1,6 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from agent import ai, store
 from agent.loop import new_state
@@ -80,6 +82,50 @@ def test_closet_is_capped(monkeypatch):
     out = save_closet({}, c)
     assert out["saved"] == 1 and "full" in out["note"]
     assert len(store.load_user("u1")["closet"]) == MAX_CLOSET
+
+
+def test_simultaneous_saves_compete_for_last_closet_slot(monkeypatch):
+    store.update_user("u1", lambda r: r["closet"].extend(
+        closet_item(f"c{n}", "top", "tee") for n in range(MAX_CLOSET - 1)))
+    ready = Barrier(2)
+
+    def embed(texts):
+        ready.wait(timeout=5)
+        return [[1.0] for _ in texts]
+
+    monkeypatch.setattr(ai, "embed", embed)
+    requests = {}
+    for item_id in ("first", "second"):
+        request = ctx(uploads={item_id: PHOTO})
+        request["state"]["analyzed_items"][item_id] = dict(
+            closet_item(item_id, "top", "tee"), image_id=item_id)
+        requests[item_id] = request
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = {item_id: pool.submit(save_closet, {}, request)
+                   for item_id, request in requests.items()}
+        results = {item_id: task.result() for item_id, task in pending.items()}
+
+    assert sorted(result["saved"] for result in results.values()) == [0, 1]
+    winner = next(item_id for item_id, result in results.items() if result["saved"])
+    loser = next(item_id for item_id in results if item_id != winner)
+    assert results[winner]["item_ids"] == [winner]
+    assert results[loser]["item_ids"] == [] and "full" in results[loser]["note"]
+    assert set(requests[winner]["state"]["closet_items"]) == {winner}
+    assert requests[loser]["state"]["closet_items"] == {}
+    assert len(store.load_user("u1")["closet"]) == MAX_CLOSET
+    assert store.photo_path("u1", winner) is not None
+    assert store.photo_path("u1", loser) is None
+
+
+def test_repeated_save_does_not_duplicate_an_item(monkeypatch):
+    monkeypatch.setattr(ai, "embed", lambda texts: [[1.0] for _ in texts])
+    request = ctx()
+    request["state"]["analyzed_items"]["new"] = closet_item("new", "top", "tee")
+
+    assert save_closet({"item_ids": ["new", "new"]}, request)["item_ids"] == ["new"]
+    assert save_closet({}, request)["saved"] == 0
+    assert [item["item_id"] for item in store.load_user("u1")["closet"]] == ["new"]
 
 
 def test_retrieve_memory_picks_relevant_items_by_embedding(monkeypatch):

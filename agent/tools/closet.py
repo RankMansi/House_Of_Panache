@@ -61,29 +61,42 @@ def analyze_closet(args, ctx):
 def save_closet(args, ctx):
     analyzed = ctx["state"].get("analyzed_items", {})
     ids = args.get("item_ids") or list(analyzed)
-    items = [dict(analyzed[i]) for i in ids if i in analyzed]
+    items = [dict(analyzed[i]) for i in dict.fromkeys(ids) if i in analyzed]
     if not items:
         return {"saved": 0, "item_ids": [], "note": "nothing to save, call analyze_closet first"}
 
-    room = MAX_CLOSET - len(store.load_user(ctx["user_id"])["closet"])
-    keep, over = items[:max(room, 0)], items[max(room, 0):]
-
     # embeddings let retrieve_memory pull only the pieces that matter for a request
     try:
-        vectors = ai.embed([item_text(i) for i in keep]) if keep else []
+        vectors = ai.embed([item_text(i) for i in items])
     except Exception:
-        vectors = [None] * len(keep)  # still save, retrieval falls back to keywords
-    for item, vec in zip(keep, vectors):
+        vectors = [None] * len(items)  # still save, retrieval falls back to keywords
+    for item, vec in zip(items, vectors):
         item["embedding"] = vec
-        image_b64 = ctx.get("uploads", {}).get(item.get("image_id"))
-        if image_b64:
-            store.save_photo(ctx["user_id"], item["item_id"], image_b64)
 
-    store.update_user(ctx["user_id"], lambda r: r["closet"].extend(keep))
-    for item in keep:
+    user_id = ctx["user_id"]
+    uploads = ctx.get("uploads", {})
+    saved = []
+    rejected = []
+
+    def add_items(record):
+        closet = record["closet"]
+        existing_ids = {item["item_id"] for item in closet}
+        new_items = [item for item in items if item["item_id"] not in existing_ids]
+        room = max(MAX_CLOSET - len(closet), 0)
+        for item in new_items[:room]:
+            image_b64 = uploads.get(item.get("image_id"))
+            if image_b64:
+                store.save_photo(user_id, item["item_id"], image_b64)
+            closet.append(item)
+            saved.append(item)
+        rejected.extend(new_items[room:])
+
+    # Check capacity and save the accepted items within the same store lock.
+    store.update_user(user_id, add_items)
+    for item in saved:
         ctx["state"]["closet_items"][item["item_id"]] = store.public_item(item)
 
-    out = {"saved": len(keep), "item_ids": [i["item_id"] for i in keep]}
-    if over:
-        out["note"] = f"closet is full ({MAX_CLOSET} items max), {len(over)} item(s) were not saved"
+    out = {"saved": len(saved), "item_ids": [item["item_id"] for item in saved]}
+    if rejected:
+        out["note"] = f"closet is full ({MAX_CLOSET} items max), {len(rejected)} item(s) were not saved"
     return out
