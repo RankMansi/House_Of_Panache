@@ -85,13 +85,21 @@ Progress events sent to `on_progress` while it runs:
   model for JSON. `save_closet` stores an embedding per item. `retrieve_memory` embeds the request
   and returns the 6 closest closet items (all of them if the closet has 6 or fewer).
 - **Ranking**: `score = 0.5 * style match + 0.25 * price + 0.25 * closet gap`. Style match is
-  word overlap with the profile blended with embedding similarity. Closet gap is 1 if the user
+  based on the current user message and saved profile using word overlap and embedding similarity.
+  When the current message differentiates candidates, it gets 75% of the style component if a
+  saved profile exists. Word overlap works during embedding outages. Closet gap is 1 if the user
   owns nothing in that category. A listing the user thumbs-downed before loses 0.3.
 - **Outfits**: each top listing gets closet pieces for the slots it's missing (a top needs a
-  bottom and shoes, and so on). If the closet has nothing for a slot we try another listing,
+  bottom and shoes, and so on). Among owned pieces for a slot, matching the request or occasion
+  increases the score alongside listing and profile matches. If the closet has nothing for a slot we try another listing,
   and if there's none the `why` text says what's still missing.
 - **Budget**: the budget from the form is a hard cap in `search_products`. The model can
   search lower but not higher.
+- **Color and style exclusions**: requests such as “no red or blue jackets” filter matching listing
+  titles and known closet attributes. “Except my Y2K trousers” applies only to owned pieces.
+  The filter recognizes “early 2000s” and “early 2000s style” as aliases for Y2K. It carries
+  exclusions across user turns supplied in chat history and clears them when the user says an
+  attribute is fine. Missing listing attributes are reported as unverified.
 
 The HTTP API the frontend calls is in `docs/API.md`.
 

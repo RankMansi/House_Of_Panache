@@ -3,6 +3,8 @@ one retry, a fallback dataset, and the budget/secondhand checks."""
 import json
 from pathlib import Path
 
+from .categories import guess_category
+from .exclusions import matches_exclusion, request_exclusions
 from .shopify import CatalogError, shopify_search
 
 FALLBACK_FILE = Path(__file__).resolve().parents[2] / "data" / "fallback_sample.json"
@@ -38,6 +40,7 @@ def search_products(args, ctx, _search=None):
         note = f"live catalog unavailable ({note}), using the backup dataset"
 
     # enforce the filters in code instead of trusting the search or the model
+    exclusions = request_exclusions(ctx)
     kept = []
     for l in listings:
         if budget is not None and l["price"] > budget:
@@ -45,6 +48,8 @@ def search_products(args, ctx, _search=None):
         if "secondhand" not in l.get("condition", []):
             continue
         if not l.get("available", True):
+            continue
+        if exclusions and matches_exclusion(exclusions, l["title"], guess_category(l["title"])):
             continue
         kept.append(l)
 
@@ -60,6 +65,9 @@ def search_products(args, ctx, _search=None):
         for l in kept
     ]
     out = {"source": source, "count": len(short), "listings": short}
+    if exclusions:
+        limitation = "Exclusions use listing titles. Attributes missing from a title are unverified."
+        note = f"{note}. {limitation}" if note else limitation
     if note:
         out["note"] = note
     return out

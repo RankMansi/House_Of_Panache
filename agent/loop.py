@@ -37,7 +37,8 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     tools = tools or TOOLS
     emit = on_progress or (lambda event: None)
     ctx = {"user_id": user_id, "uploads": uploads or {}, "state": new_state(),
-           "preferences": preferences or {}}
+           "preferences": preferences or {}, "shopping_request": user_message,
+           "shopping_history": [m["content"] for m in (history or []) if m["role"] == "user"]}
     if ctx["preferences"].get("budget_max") is not None:
         ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
 
