@@ -19,9 +19,13 @@ def _fallback_search(query, limit):
 
 
 def _user_said(amount, ctx):
-    """True if the number appears in something the user wrote in this conversation."""
+    """True if the user gave this amount as money in this conversation: "$40", "under 40",
+    "40 dollars", or a plain number answering the budget question. Other numbers
+    ("30th birthday", "size 10", "2 more") don't count."""
     texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
-    said = {float(n.replace(",", "")) for t in texts for n in re.findall(r"\d[\d,]*(?:\.\d+)?", t or "")}
+    said = {float(next(g for g in m.groups() if g)) for t in texts for m in MONEY.finditer(_clean(t))}
+    if ctx.get("chat_budget") is not None:
+        said.add(float(ctx["chat_budget"]))
     return float(amount) in said
 
 
@@ -35,6 +39,10 @@ NO_BUDGET = re.compile(
 NO_BUDGET_ANSWER = re.compile(
     r"\b(doesn'?t|does not)\s+matter\b|\bdon'?t\s+(care|mind)\b|\bnot sure\b|\bwhatever\b"
     r"|\bidk\b|\bno idea\b|\banything\b|\bnone\b")
+
+# a follow-up asking for different items than the last answer showed
+ASKS_FOR_NEW = re.compile(
+    r"\b(more|others?|else|different|another|new ones|instead|alternatives?|none of (these|those|them))\b")
 
 _AMOUNT = r"(\d+(?:\.\d+)?)"
 # a number followed by one of these counts something else: "about 3 options", "under 5 minutes"
@@ -134,6 +142,7 @@ def search_products(args, ctx, _search=None):
             note = str(e)
     if listings is None:
         source = "fallback_dataset"
+        ctx["state"]["catalog_down"] = True  # the missing-piece searches won't wait on it again
         listings = _fallback_search(query, limit)
         note = f"live catalog unavailable ({note}), using the backup dataset"
 
@@ -150,6 +159,17 @@ def search_products(args, ctx, _search=None):
         if exclusions and matches_exclusion(exclusions, l["title"], guess_category(l["title"])):
             continue
         kept.append(l)
+
+    # "show me 2 more": leave out what the last answer in this conversation showed, unless
+    # nothing else is left. only when the user asks for more or different things: "make it
+    # cheaper" or "purple is fine after all" may want them back. a new conversation can too
+    shown = (ctx["state"].get("last_shown") or {}).get("listings") or {}
+    if shown and ctx.get("shopping_history") and ASKS_FOR_NEW.search(_clean(ctx.get("shopping_request"))):
+        fresh = [l for l in kept if l["id"] not in shown]
+        if fresh and len(fresh) < len(kept):
+            seen = f"left out {len(kept) - len(fresh)} listings the last answer already showed"
+            note = f"{note}. {seen}" if note else seen
+            kept = fresh
 
     state = ctx["state"]
     state["budget_max"] = user_budget

@@ -87,8 +87,13 @@ TOOL_SCHEMAS = [
                 "items": {"type": "string", "enum": ["outerwear", "bag", "accessory"]},
                 "description": "finishing pieces that suit the occasion (e.g. a bag and sunglasses "
                                "for a day out). filled from the closet first, then from listings "
-                               "already found, then a quick search of its own. pass [] only if "
-                               "none fit, like a single-item request",
+                               "already found, then a quick search of its own. pass [] if none fit",
+            },
+            "single_item": {
+                "type": "boolean",
+                "description": "true when the user asked for one specific item (like 'a white tee'), "
+                               "not an outfit or look. each result is then just that listing plus "
+                               "closet pieces it goes with: nothing else is bought or searched for",
             },
         },
         ["extras"],

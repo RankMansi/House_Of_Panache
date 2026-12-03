@@ -6,6 +6,7 @@ and the evals can check it. The model's job is to explain the result, not to do 
 from .. import ai
 from .categories import NEEDS, guess_category, item_category, words
 from .exclusions import matches_exclusion, request_exclusions
+from .memory import disliked_listing_ids
 from .search import search_products
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
@@ -39,6 +40,8 @@ def _search_slot(slot, ctx, price_cap=None, fit_words=frozenset(), occasion=""):
     fit_words: words from the request, occasion and style profile, used to pick the best match.
     occasion: searched with the slot when given ("wedding shoes"), else the user's style."""
     state = ctx["state"]
+    if state.get("catalog_down"):
+        return []  # each search would wait out the catalog again, and backup data can't fill a piece
     profile = state.get("style_profile") or {}
     lead = [occasion] if occasion else (profile.get("tags") or [])[:2]
     query = " ".join(lead + [SLOT_QUERY[slot]])
@@ -177,8 +180,7 @@ def rank_products(args, ctx):
     for item in state.get("closet_items", {}).values():
         c = item_category(item)
         owned[c] = owned.get(c, 0) + 1
-    disliked = {i for f in state.get("feedback", []) if f.get("rating") == "down"
-                for i in f.get("listing_ids", [])}
+    disliked = disliked_listing_ids(state.get("feedback", []))
     liked_refs, disliked_refs = _feedback_refs(state.get("feedback", []))
 
     ranked = []
@@ -240,7 +242,10 @@ def recommend_outfits(args, ctx):
     category_of = {r["id"]: r.get("category") for r in ranked}
     for i, listing in listings.items():
         category_of.setdefault(i, guess_category(listing["title"]))
-    extras = [s for s in dict.fromkeys(args.get("extras") or []) if s in EXTRA_SLOTS]
+    # a single item ("a white tee") is shown with closet pieces it goes with, but nothing
+    # else is bought for it. extras: [] alone can't say this, it also means "no extras suit"
+    single = bool(args.get("single_item"))
+    extras = [] if single else [s for s in dict.fromkeys(args.get("extras") or []) if s in EXTRA_SLOTS]
     order = [i for i in (args.get("listing_ids") or [r["id"] for r in ranked]) if i in listings]
     if extras and not args.get("listing_ids"):
         # listings found for the extras finish an outfit, they don't lead one
@@ -277,7 +282,7 @@ def recommend_outfits(args, ctx):
     price_cap = None
     if budget is not None:
         price_cap = budget - min(listings[i]["price"] for i in order[:MAX_OUTFITS])
-    for slot in dict.fromkeys(needed + extras):
+    for slot in [] if single else dict.fromkeys(needed + extras):
         if by_category.get(slot) or any(category_of.get(r["id"]) == slot and can_fill(r["id"]) for r in ranked):
             continue
         if price_cap is not None and price_cap <= 0:
@@ -289,8 +294,7 @@ def recommend_outfits(args, ctx):
 
     # items the user turned down: never used to fill a piece. (they can still lead an
     # outfit if the model picks them, after rank_products has scored them down)
-    disliked = {i for f in state.get("feedback", []) if f.get("rating") == "down"
-                for i in f.get("listing_ids", [])}
+    disliked = disliked_listing_ids(state.get("feedback", []))
     outfits, used, used_listings = [], {}, set()
     for lid in order[:MAX_OUTFITS]:
         listing = listings[lid]
@@ -318,7 +322,7 @@ def recommend_outfits(args, ctx):
                 closet_ids.append(item["item_id"])
                 used[item["item_id"]] = used.get(item["item_id"], 0) + 1
                 pieces.append(item.get("description") or item.get("type", slot))
-            elif slot in required or slot in extras:
+            elif not single and (slot in required or slot in extras):
                 to_buy.append(slot)
 
         # then buy what's left within the budget. required pieces first, each leaving

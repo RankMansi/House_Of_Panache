@@ -377,7 +377,9 @@ def test_feedback_that_matches_nothing_says_so():
     results = []
     tools["save_feedback"] = lambda args, ctx: results.append(TOOLS["save_feedback"](args, ctx)) or results[-1]
     run_agent("loved outfit 9", "u1", FakeLLM(script), tools=tools)
-    assert results[0]["saved"] and results[0]["items"] == [] and "couldn't tell" in results[0]["note"]
+    # no items and no note: nothing worth saving, and the model is told why
+    assert results[0]["saved"] is False and "couldn't tell" in results[0]["note"]
+    assert store.load_user("u1")["feedback"] == []
 
 
 def test_tool_call_limit_stops_the_loop():
@@ -446,3 +448,69 @@ def test_blocked_searches_count_toward_the_tool_call_limit():
     assert result["hit_tool_limit"] is True
     # 10 calls ran or were blocked, the 11th hit the limit and the model had to answer
     assert llm.turn == 10 and len(result["trace"]) == 11
+
+
+@pytest.mark.parametrize("message, kept", [
+    ("an outfit for my 30th birthday", None),   # a number, but not money
+    ("an outfit in size 30", None),
+    ("an outfit for $30", 30),
+    ("an outfit, can spend about 30", 30),
+])
+def test_only_money_the_user_gave_counts_as_a_budget(message, kept):
+    ctx = {"shopping_request": message, "state": {"listings": {}, "budget_max": None}, "asked_budget": True,
+           "chat_budget": conversation_budget([{"role": "user", "content": message}])}
+    out = search_products({"query": "dress", "budget_max": 30}, ctx, _search=lambda q, **kw: [])
+    assert ctx["state"]["budget_max"] == kept
+    assert ("ignored budget_max" in out.get("note", "")) == (kept is None)
+
+
+def test_a_plain_number_answering_the_budget_question_counts():
+    history = [{"role": "user", "content": "a dress for a wedding"},
+               {"role": "assistant", "content": "What's your budget for this outfit?"}]
+    seen = []
+    tools = tools_with_search(lambda q, **kw: seen.append(kw["budget_max"]) or [listing(1, 20)])
+    script = [[("search_products", {"query": "dress", "budget_max": 60})], "ok"]
+    run_agent("60", "u1", FakeLLM(script), history=history, tools=tools)
+    assert seen == [60]
+
+
+def show_last(listings):
+    store.update_user("u1", lambda r: r.update(last_shown={
+        "at": 0, "outfits": [{"title": "Outfit 1", "listing_ids": [l["id"] for l in listings]}],
+        "listings": {l["id"]: l for l in listings}}))
+
+
+@pytest.mark.parametrize("message", ["show me 2 more", "something else please", "any other options?"])
+def test_more_leaves_out_what_the_last_answer_showed(message):
+    old, new = listing(1, 20), listing(2, 25)
+    show_last([old])
+    history = [{"role": "user", "content": "tops under $50"}, {"role": "assistant", "content": "Here you go."}]
+    script = [[("search_products", {"query": "top"})], "ok"]
+    result = run_agent(message, "u1", FakeLLM(script), history=history,
+                       tools=tools_with_search(lambda q, **kw: [old, new]))
+    assert [l["id"] for l in result["listings"]] == ["s2"]
+
+
+def test_more_shows_earlier_items_when_nothing_else_is_left():
+    old = listing(1, 20)
+    show_last([old])
+    history = [{"role": "user", "content": "tops under $50"}, {"role": "assistant", "content": "Here you go."}]
+    script = [[("search_products", {"query": "top"})], "ok"]
+    result = run_agent("show me more", "u1", FakeLLM(script), history=history,
+                       tools=tools_with_search(lambda q, **kw: [old]))
+    assert [l["id"] for l in result["listings"]] == ["s1"]
+
+
+def test_no_missing_piece_searches_after_the_catalog_fails(monkeypatch):
+    attempts = []
+
+    def broken(q, **kw):
+        attempts.append(q)
+        raise CatalogError("timed out")
+
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", broken)  # recommend_outfits' own searches use it
+    script = [[("search_products", {"query": "top"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": ["bag", "outerwear"]})], "ok"]
+    run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
+    assert attempts == ["top", "top"]  # the main search and its one retry, nothing after

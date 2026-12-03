@@ -614,3 +614,42 @@ def test_missing_piece_search_uses_the_occasion_and_drops_near_free_items(monkey
     outfit = recommend_outfits({"occasion": "wedding", "extras": []}, c)["outfits"][0]
     assert queries == ["wedding shoes"]
     assert outfit["listing_ids"] == ["d", "heels"]
+
+
+def test_a_single_item_request_buys_nothing_else(monkeypatch):
+    from agent.tools import search
+    searched = []
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: searched.append(q) or [])
+    c = ctx()
+    c["state"].update(search_source="shopify",
+                      closet_items={"j": closet_item("j", "bottom", "flare jeans")},
+                      listings={"t": listing("t", "White cotton tee", 15),
+                                "s": listing("s", "Black ankle boots", 30)})
+    rank_products({}, c)
+    outfit = recommend_outfits({"listing_ids": ["t"], "extras": ["bag"], "single_item": True}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["t"] and outfit["closet_item_ids"] == ["j"]
+    assert "still need" not in outfit["why"] and searched == []
+
+
+def test_the_same_reaction_twice_is_saved_once():
+    c = ctx()
+    c["state"]["listings"] = {"a": listing("a", "Wool coat", 40)}
+    first = save_feedback({"rating": "down", "listing_ids": ["a"]}, c)
+    again = save_feedback({"rating": "down", "listing_ids": ["a"], "note": "too formal"}, c)
+    empty = save_feedback({"rating": "down", "note": "ugh"}, c)  # names no items
+    assert first["saved"] and "already saved" in again["note"] and "already saved" in empty["note"]
+    saved = store.load_user("u1")["feedback"]
+    assert len(saved) == 1 and saved[0]["note"] == "too formal"  # the later note isn't lost
+    assert len(c["state"]["feedback"]) == 1
+
+
+def test_a_listing_in_a_liked_and_a_disliked_outfit_still_fills_a_piece():
+    c = ctx()
+    c["state"].update(
+        feedback=[{"rating": "up", "listing_ids": ["t", "boots"]},
+                  {"rating": "down", "listing_ids": ["coat", "boots"]}],
+        closet_items={"j": closet_item("j", "bottom", "flare jeans")},
+        listings={"t2": listing("t2", "Striped tee", 20), "boots": listing("boots", "Brown ankle boots", 30)})
+    rank_products({}, c)
+    outfit = recommend_outfits({"listing_ids": ["t2"], "extras": []}, c)["outfits"][0]
+    assert outfit["listing_ids"] == ["t2", "boots"]

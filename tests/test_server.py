@@ -160,3 +160,8 @@ def test_the_model_sees_this_messages_form_budget_but_not_an_old_one():
     assert retrieve_memory({"query": "x"}, c)["preferences"] == {"size": "S"}
     c = {"user_id": "u1", "state": new_state(), "preferences": {"budget_max": 80}}
     assert retrieve_memory({"query": "x"}, c)["preferences"] == {"size": "S", "budget_max": 80}
+
+
+def test_feedback_that_names_nothing_is_rejected():
+    r = client.post("/feedback", json={"user_id": "u1", "rating": "down"})
+    assert r.status_code == 400 and store.load_user("u1")["feedback"] == []

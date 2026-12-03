@@ -9,6 +9,18 @@ from .closet import item_text
 
 TOP_K = 6          # how many closet items to hand to the model
 RECENT_FEEDBACK = 10
+DUPLICATE_WINDOW = 120  # seconds. a second reaction this soon may repeat the first
+
+
+def disliked_listing_ids(feedback):
+    """Listings the user turned down more often than they liked them. A tee that was in
+    both a liked and a disliked outfit isn't counted as disliked."""
+    net = {}
+    for entry in feedback:
+        step = 1 if entry.get("rating") == "up" else -1
+        for i in set(entry.get("listing_ids") or []):
+            net[i] = net.get(i, 0) + step
+    return {i for i, n in net.items() if n < 0}
 
 
 def _relevant_items(closet, query):
@@ -78,19 +90,46 @@ def retrieve_memory(args, ctx):
 
 def add_feedback(user_id, rating, listing_ids=None, titles=None, outfit_title=None, note=None,
                  closet_item_ids=None):
+    return _save_entry(user_id, rating, listing_ids, titles, outfit_title, note, closet_item_ids)[0]
+
+
+def _is_repeat(earlier, entry):
+    """The same reaction again within a couple of minutes: a double click, the card's thumb
+    plus the same thing said in the chat, or a second call that names no items."""
+    if earlier.get("rating") != entry["rating"] or entry["at"] - earlier.get("at", 0) > DUPLICATE_WINDOW:
+        return False
+    if not entry["listing_ids"]:
+        return not entry["titles"]  # nothing new to say which items it's about
+    return set(earlier.get("listing_ids") or []) == set(entry["listing_ids"])
+
+
+def _save_entry(user_id, rating, listing_ids=None, titles=None, outfit_title=None, note=None,
+                closet_item_ids=None):
+    """Returns (the saved entry, whether it's new). A repeat isn't saved again: its note,
+    if the earlier entry had none, goes on the earlier entry."""
     if rating not in ("up", "down"):
         raise ValueError("rating must be 'up' or 'down'")
+    note = (note or "").strip()[:300]
+    if not (listing_ids or titles or note):
+        raise ValueError("nothing to save: give listing_ids, titles or a note")
     entry = {"rating": rating, "listing_ids": list(listing_ids or []), "titles": list(titles or []),
-             "outfit_title": outfit_title, "note": (note or "")[:300], "at": int(time.time())}
+             "outfit_title": outfit_title, "note": note, "at": int(time.time())}
     if closet_item_ids:
         entry["closet_item_ids"] = list(closet_item_ids)
+    result = [entry, True]
 
     def change(record):
+        earlier = next((f for f in reversed(record["feedback"]) if _is_repeat(f, entry)), None)
+        if earlier is not None:
+            if note and not earlier.get("note"):
+                earlier["note"] = note
+            result[:] = [earlier, False]
+            return
         record["feedback"].append(entry)
         del record["feedback"][:-store.MAX_FEEDBACK]
 
     store.update_user(user_id, change)
-    return entry
+    return tuple(result)
 
 
 def _find_outfit(title, outfits):
@@ -118,12 +157,21 @@ def save_feedback(args, ctx):
     ids = [i for i in (args.get("listing_ids") or []) if i in listings]
     if not ids and outfit:
         ids = [i for i in outfit["listing_ids"] if i in listings]
+    if args.get("rating") not in ("up", "down"):
+        return {"error": "rating must be 'up' or 'down'"}
+    if not ids and not (args.get("note") or "").strip():
+        return {"saved": False, "items": [],
+                "note": "couldn't tell which items this is about, so nothing was saved. pass an "
+                        "outfit_title or listing_ids from last_shown_outfits"}
     try:
-        entry = add_feedback(ctx["user_id"], args.get("rating"), ids,
-                             [listings[i]["title"][:80] for i in ids], args.get("outfit_title"),
-                             args.get("note"), closet_item_ids=(outfit or {}).get("closet_item_ids"))
+        entry, new = _save_entry(ctx["user_id"], args.get("rating"), ids,
+                                 [listings[i]["title"][:80] for i in ids], args.get("outfit_title"),
+                                 args.get("note"), closet_item_ids=(outfit or {}).get("closet_item_ids"))
     except ValueError as e:
         return {"error": str(e)}
+    if not new:
+        return {"saved": True, "items": entry.get("titles") or [],
+                "note": "already saved a moment ago, not saved twice"}
     # rankings later in this same request use it too ("not outfit 1, show me others")
     state.setdefault("feedback", []).append(entry)
     out = {"saved": True, "items": [listings[i]["title"][:80] for i in ids]}

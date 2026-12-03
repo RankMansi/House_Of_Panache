@@ -95,7 +95,9 @@ Use `fetch` and read the body stream. `EventSource` won't work because this is a
  "listing_ids": ["..."], "titles": ["Vintage denim jacket"], "note": "optional"}
 ```
 
-`rating` is `"up"` or `"down"`. A thumbs-down listing ranks lower next time.
+`rating` is `"up"` or `"down"`. A thumbs-down listing ranks lower next time. A request with
+no `listing_ids`, `titles` or `note` is rejected with a 400. The same rating on the same
+listings within 2 minutes (a double click) is saved once.
 
 ## User data
 

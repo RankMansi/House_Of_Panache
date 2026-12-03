@@ -29,6 +29,7 @@ def new_state():
         "outfits": [],
         "budget_max": None,
         "search_source": None,
+        "catalog_down": False,  # a search in this request fell back to the backup data
         "feedback": [],
     }
 
@@ -53,11 +54,11 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
                                for m in (history or []) if m["role"] == "assistant")}
     # this conversation's budget: the form, else what the user said in the chat. a budget
     # saved from an earlier conversation never applies on its own
+    ctx["chat_budget"] = conversation_budget([*(history or []), {"role": "user", "content": user_message}])
     if ctx["preferences"].get("budget_max") is not None:
         ctx["state"]["budget_max"] = float(ctx["preferences"]["budget_max"])
     else:
-        ctx["state"]["budget_max"] = conversation_budget(
-            [*(history or []), {"role": "user", "content": user_message}])
+        ctx["state"]["budget_max"] = ctx["chat_budget"]
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += history or []
