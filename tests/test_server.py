@@ -1,11 +1,14 @@
 import base64
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 import server
 from agent import ai, store
 from agent.llm import FakeLLM
+from agent.loop import new_state
+from agent.tools.memory import retrieve_memory
 
 PHOTO = base64.b64encode(b"\xff\xd8\xff fake jpeg").decode()
 client = TestClient(server.app)
@@ -49,6 +52,42 @@ def test_stream_sends_progress_then_result(monkeypatch):
     events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
     assert events[0]["type"] == "tool_start" and events[0]["tool"] == "retrieve_memory"
     assert events[-1]["type"] == "result" and events[-1]["reply"] == "done"
+
+
+@pytest.mark.parametrize("embedding_available_during_edit", [True, False])
+def test_closet_correction_drives_later_semantic_retrieval(monkeypatch, embedding_available_during_edit):
+    closet = [
+        {"item_id": f"c{n}", "type": "tee", "description": "cotton tee", "embedding": [1.0, 0.0]}
+        for n in range(7)
+    ]
+    closet.append({"item_id": "jacket", "type": "jacket", "color": "brown",
+                   "description": "brown jacket", "embedding": [1.0, 0.0]})
+    store.update_user("u1", lambda record: record["closet"].extend(closet))
+
+    query = "something monochrome for layering"
+
+    def embed(texts):
+        vectors = []
+        for text in texts:
+            if text != query:
+                assert "black" in text
+                assert "brown" not in text
+            vectors.append([0.0, 1.0])
+        return vectors
+
+    if embedding_available_during_edit:
+        monkeypatch.setattr(ai, "embed", embed)
+    response = client.patch("/closet/u1/jacket", json={"color": "black"})
+    assert response.status_code == 200
+    assert response.json()["color"] == "black"
+    saved = store.load_user("u1")["closet"][-1]
+    expected_embedding = [0.0, 1.0] if embedding_available_during_edit else None
+    assert saved["embedding"] == expected_embedding
+
+    monkeypatch.setattr(ai, "embed", embed)
+    memory = retrieve_memory({"query": query}, {"user_id": "u1", "state": new_state()})
+    assert memory["closet_items"][0]["item_id"] == "jacket"
+    assert memory["closet_items"][0]["color"] == "black"
 
 
 def test_feedback_and_delete_everything():

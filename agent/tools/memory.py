@@ -11,16 +11,17 @@ RECENT_FEEDBACK = 10
 
 
 def _relevant_items(closet, query):
-    """Embedding search over the closet. Falls back to word overlap, then to everything."""
+    """Rank closet items by embedding similarity, with a word-overlap fallback."""
     if len(closet) <= TOP_K or not query:
         return closet
     scored = None
-    if all(i.get("embedding") for i in closet):
-        try:
-            q = ai.embed([query])[0]
-            scored = [(ai.cosine(q, i["embedding"]), i) for i in closet]
-        except Exception:
-            scored = None
+    try:
+        missing = [i for i in closet if not i.get("embedding")]
+        q, *generated = ai.embed([query] + [item_text(i) for i in missing])
+        fresh = {i["item_id"]: vector for i, vector in zip(missing, generated, strict=True)}
+        scored = [(ai.cosine(q, fresh.get(i["item_id"], i.get("embedding"))), i) for i in closet]
+    except Exception:
+        scored = None
     if scored is None:
         q_words = set(words(query))
         scored = [(len(q_words & set(words(item_text(i)))), i) for i in closet]

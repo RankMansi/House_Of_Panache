@@ -19,10 +19,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from agent import run_agent, store
+from agent import ai, run_agent, store
 from agent.ai import image_type
 from agent.llm import DEMO_SCRIPT, FakeLLM, OpenAILLM
 from agent.tools.categories import CATEGORIES
+from agent.tools.closet import item_text
 from agent.tools.memory import add_feedback
 
 load_dotenv()
@@ -178,19 +179,43 @@ def edit_item(user_id: str, item_id: str, edit: ItemEdit):
     changes = {k: v for k, v in edit.model_dump().items() if v is not None}
     if "category" in changes and changes["category"] not in CATEGORIES:
         raise HTTPException(400, f"category must be one of {CATEGORIES}")
-    found = []
+
+    def find(record):
+        return next((item for item in record["closet"] if item["item_id"] == item_id), None)
+
+    def corrected(item):
+        updated = {**item, **changes}
+        if "description" not in changes and any(item.get(k) != v for k, v in changes.items()):
+            updated["description"] = " ".join(
+                part for part in (updated.get("color"), updated.get("type")) if part
+            )
+        return updated
+
+    original = find(store.load_user(user_id))
+    if original is None:
+        raise HTTPException(404, "no such closet item")
+    draft = corrected(original)
+    text = item_text(draft)
+    embedding = None
+    if text.strip() and text != item_text(original):
+        try:
+            embedding = ai.embed([text])[0]
+        except Exception:
+            pass  # The correction can still be saved during an embedding outage.
 
     def change(record):
-        for item in record["closet"]:
-            if item["item_id"] == item_id:
-                item.update(changes)
-                item["embedding"] = None  # tags changed, the old embedding is stale
-                found.append(item)
+        item = find(record)
+        if item is None:
+            raise HTTPException(404, "no such closet item")
+        updated = corrected(item)
+        updated_text = item_text(updated)
+        if updated_text != item_text(item):
+            # Other fields may have changed while the embedding request was running.
+            updated["embedding"] = embedding if updated_text == text else None
+        item.update(updated)
 
-    store.update_user(user_id, change)
-    if not found:
-        raise HTTPException(404, "no such closet item")
-    return store.public_item(found[0])
+    record = store.update_user(user_id, change)
+    return store.public_item(find(record))
 
 
 @app.delete("/closet/{user_id}/{item_id}")
