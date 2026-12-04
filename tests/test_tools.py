@@ -128,6 +128,29 @@ def test_closet_photos_are_tagged_saved_and_come_back(monkeypatch):
     assert "embedding" not in again["closet_items"][0]
 
 
+@pytest.mark.parametrize("bad_result", [
+    {}, [], {"is_clothing": None}, {"is_clothing": "true", "type": "tee"},
+    {"is_clothing": True, "type": "unclear", "category": "accessory"},
+    {"is_clothing": True, "type": "mystery garment"},
+])
+def test_analyze_closet_skips_bad_model_results_and_keeps_valid_photo(monkeypatch, bad_result):
+    valid = {"is_clothing": True, "category": " Top ", "type": " Baby Tee ",
+             "color": None, "style_tags": " Y2K ", "description": {"value": "ignored"}}
+    answers = iter([valid, bad_result])
+    monkeypatch.setattr(ai, "ask_json", lambda prompt, image: next(answers))
+    request = ctx(uploads={"good": PHOTO, "bad": PHOTO})
+
+    result = analyze_closet({"image_ids": ["good", "bad"]}, request)
+
+    item, = result["items"]
+    assert (item["type"], item["category"], item["style_tags"]) == ("baby tee", "top", ["y2k"])
+    assert item["color"] == item["description"] == ""
+    assert result["skipped"][0]["image_id"] == "bad"
+    assert "clearer photo" in result["skipped"][0]["reason"]
+    assert save_closet({}, request)["item_ids"] == [item["item_id"]]
+    assert len(store.load_user("u1")["closet"]) == 1
+
+
 def test_closet_is_capped(monkeypatch):
     monkeypatch.setattr(ai, "embed", lambda texts: [[1.0] for _ in texts])
     store.update_user("u1", lambda r: r["closet"].extend(

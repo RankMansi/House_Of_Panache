@@ -159,6 +159,8 @@ def search_products(args, ctx, _search=None):
     exclusions = request_exclusions(ctx)
     kept = []
     for l in listings:
+        if l.get("currency") != "USD":
+            continue
         if budget is not None and l["price"] > budget:
             continue
         if "secondhand" not in l.get("condition", []):

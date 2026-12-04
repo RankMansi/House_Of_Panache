@@ -5,6 +5,7 @@ from agent.llm import DEMO_SCRIPT, FakeLLM
 from agent.tools import TOOLS
 from agent.tools.search import asks_budget, conversation_budget, search_products
 from agent.tools.shopify import CatalogError, _to_listing
+from run_demo import scripted_model
 
 
 def listing(i, price, condition=("secondhand",)):
@@ -36,6 +37,47 @@ def test_full_run_calls_tools_in_order():
     assert result["search_source"] == "shopify"
     assert result["outfits"] and result["outfits"][0]["listings"][0]["url"].startswith("https://")
     assert events[-1] == {"type": "done"}
+
+
+def test_scripted_demo_uses_current_query_without_adding_outfit_extras():
+    message = "Find vintage jeans under $50"
+    seen = []
+
+    def find(query, **kwargs):
+        seen.append(query)
+        return [dict(listing(1, 20), title="Vintage jeans"),
+                dict(listing(2, 15), title="Vintage cardigan")]
+
+    result = run_agent(message, "u1", scripted_model(message), tools=tools_with_search(find))
+
+    assert seen == [message]
+    assert result["outfits"]
+    assert all(len(outfit["listings"]) == 1 for outfit in result["outfits"])
+
+
+@pytest.mark.parametrize(("message", "single_item"), [
+    ("Build an outfit with vintage jeans under $50", False),
+    ("Find vintage jeans under $50, not a full outfit", True),
+])
+def test_scripted_demo_distinguishes_outfits_from_single_item_requests(message, single_item):
+    model = scripted_model(message)
+    for _ in range(2):
+        model.complete([], [])
+    call, = model.complete([], []).tool_calls
+    assert call.name == "recommend_outfits"
+    assert call.args["single_item"] is single_item
+
+
+def test_catalog_search_keeps_only_confirmed_usd_prices():
+    found = [listing(1, 50), dict(listing(2, 10), currency="CAD"),
+             dict(listing(3, 10), currency=None), listing(4, 51)]
+    request = {"shopping_request": "tops under $50", "state": {"listings": {}}}
+    result = search_products({"query": "tops", "budget_max": 50}, request,
+                             _search=lambda query, **kwargs: found)
+
+    assert [item["id"] for item in result["listings"]] == ["s1"]
+    assert list(request["state"]["listings"]) == ["s1"]
+    assert _to_listing({"variants": [{"id": "missing", "price": {"amount": 1000}}]})["currency"] is None
 
 
 def test_budget_and_secondhand_are_enforced_in_code():

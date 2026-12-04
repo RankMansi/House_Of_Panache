@@ -8,19 +8,25 @@ MAX_CLOSET = 10  # the proposal caps the digital closet at 10 pieces
 
 PROMPT = """This is a photo of one clothing item from someone's closet.
 Reply with JSON only:
-{"is_clothing": true or false,
+{"is_clothing": true, false, or null when unclear,
  "category": one of %s,
  "type": "specific item type, like jeans or cardigan",
  "color": "main color",
  "style_tags": ["1 to 4 lowercase style words"],
  "description": "short description, under 12 words"}
 If the photo does not show clothing, shoes, a bag, or an accessory, set is_clothing to false.
+If no single item can be identified clearly, set is_clothing to null. Leave uncertain attributes
+empty and don't guess a category.
 Describe the item only, never the person wearing it.""" % CATEGORIES
 
 
 def item_text(item):
     return " ".join([item.get("color", ""), item.get("type", ""), item.get("description", ""),
                      " ".join(item.get("style_tags", []))])
+
+
+def _text(value):
+    return value.strip() if isinstance(value, str) else ""
 
 
 def analyze_closet(args, ctx):
@@ -33,23 +39,37 @@ def analyze_closet(args, ctx):
             continue
         try:
             raw = ai.ask_json(PROMPT, image_b64)
-        except Exception as e:  # one bad photo shouldn't lose the rest
-            skipped.append({"image_id": image_id, "reason": f"could not read photo: {e}"})
+        except Exception:  # one bad photo shouldn't lose the rest
+            skipped.append({"image_id": image_id, "reason": "photo analysis failed, please retry this photo"})
             continue
-        if not raw.get("is_clothing", True):
+        verdict = raw.get("is_clothing") if isinstance(raw, dict) else None
+        if verdict is False:
             skipped.append({"image_id": image_id, "reason": "doesn't look like a clothing item"})
             continue
-        category = raw.get("category")
+        if verdict is not True:
+            skipped.append({"image_id": image_id, "reason": "could not identify a garment, try a clearer photo of one item"})
+            continue
+        garment_type = _text(raw.get("type")).lower()
+        category = _text(raw.get("category")).lower()
         if category not in CATEGORIES:
-            category = guess_category(str(raw.get("type", ""))) or "accessory"
+            category = guess_category(garment_type)
+        if not category or garment_type in {"", "item", "unknown", "unclear", "unsure", "n/a"}:
+            skipped.append({"image_id": image_id, "reason": "could not identify the garment type, try a clearer photo"})
+            continue
+        tags = raw.get("style_tags")
+        if isinstance(tags, str):
+            tags = [tags]
+        if not isinstance(tags, list):
+            tags = []
+        clean_tags = dict.fromkeys(_text(tag).lower() for tag in tags if _text(tag))
         items.append({
             "item_id": "c" + uuid.uuid4().hex[:8],
             "image_id": image_id,
             "category": category,
-            "type": str(raw.get("type", "item")).lower(),
-            "color": str(raw.get("color", "")).lower(),
-            "style_tags": [str(t).lower() for t in raw.get("style_tags", [])][:4],
-            "description": str(raw.get("description", ""))[:120],
+            "type": garment_type,
+            "color": _text(raw.get("color")).lower(),
+            "style_tags": list(clean_tags)[:4],
+            "description": _text(raw.get("description"))[:120],
         })
     ctx["state"]["analyzed_items"] = {i["item_id"]: i for i in items}
     out = {"items": items}

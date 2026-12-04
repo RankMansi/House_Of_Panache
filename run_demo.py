@@ -7,12 +7,27 @@
 """
 import argparse
 import base64
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from agent import run_agent
-from agent.llm import DEMO_SCRIPT, FakeLLM, OpenAILLM
+from agent.llm import FakeLLM, OpenAILLM
+
+
+def scripted_model(message):
+    """Exercise the shopping pipeline with the supplied query and simple outfit intent."""
+    outfit = r"(?:outfits?|full looks?|complete looks?)"
+    no_outfit = re.search(rf"\b(?:no|not|without)\s+(?:(?:an?|the)\s+)?(?:full\s+)?{outfit}\b", message, re.I)
+    wants_outfit = not no_outfit and bool(re.search(rf"\b{outfit}\b", message, re.I))
+    script = [
+        [("search_products", {"query": message})],
+        [("rank_products", {})],
+        [("recommend_outfits", {"single_item": not wants_outfit})],
+        "(scripted demo) See the results below.",
+    ]
+    return FakeLLM(script)
 
 
 def show_progress(event):
@@ -31,7 +46,7 @@ def main():
     a = p.parse_args()
 
     message = " ".join(a.message) or "find me y2k tops under $50"
-    llm = FakeLLM(DEMO_SCRIPT) if a.fake else OpenAILLM()
+    llm = scripted_model(message) if a.fake else OpenAILLM()
     uploads = {Path(f).stem: base64.b64encode(Path(f).read_bytes()).decode() for f in a.photos}
 
     result = run_agent(message, user_id=a.user, llm=llm, uploads=uploads,

@@ -77,7 +77,7 @@ def _to_listing(product):
         "id": v.get("id") or product.get("id"),
         "title": product.get("title", ""),
         "price": price["amount"] / 100,
-        "currency": price.get("currency", "USD"),
+        "currency": price.get("currency"),
         "image_url": media[0].get("url") if media else None,
         "url": v.get("url"),
         "seller": seller.get("name"),
