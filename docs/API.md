@@ -27,6 +27,14 @@ Only `user_id` and `message` are required. Send closet photos or a moodboard scr
 `images` (max 10, about 6 MB each) and say what they are in the message, e.g. "add these to
 my closet" or "this is my moodboard".
 
+Use still JPEG, PNG, or WebP images up to 40 megapixels. Convert HEIC photos to JPEG before
+uploading. Both chat endpoints return HTTP 400 with per-image errors if all supplied images
+are rejected. If some images are valid, the request continues with those images and the
+response (or final stream result) includes `upload_errors` entries with `position` (1-based),
+`image_id`, and `reason`. The chat reply also explains which images were skipped.
+When a readable closet photo cannot be classified, the result includes `closet_photo_errors`
+with the image ID and reason. The reply gives retake or re-upload instructions.
+
 `budget_max` and `size` are saved to the user's preferences. Leave a field out to keep
 what's saved; send it as `null` or `""` to clear it. So a form that always sends both
 fields clears a value when the user empties its box. A value of only spaces counts as empty.

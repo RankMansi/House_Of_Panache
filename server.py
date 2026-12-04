@@ -6,6 +6,8 @@
 Set PANACHE_FAKE_LLM=1 to run with the scripted fake model (no OpenAI key needed).
 """
 import base64
+import binascii
+import io
 import json
 import os
 import queue
@@ -17,6 +19,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
+from PIL import Image as PILImage
 from pydantic import BaseModel, Field, field_validator
 
 from agent import ai, run_agent, store
@@ -32,6 +35,9 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 MAX_IMAGES = 10
 MAX_IMAGE_B64 = 8_000_000  # about 6 MB per photo
+MAX_IMAGE_PIXELS = 40_000_000
+IMAGE_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+IMAGE_HINT = "Use a JPEG, PNG, or WebP image. For HEIC, export it as JPEG first."
 
 
 class Image(BaseModel):
@@ -83,16 +89,61 @@ def make_llm():
     return OpenAILLM()
 
 
+def _validated_image(value):
+    data = value.strip()
+    declared_type = None
+    if data.lower().startswith("data:"):
+        header, separator, data = data.partition(",")
+        if not separator or not header.lower().endswith(";base64"):
+            raise ValueError("Invalid image data URL. Upload the image again.")
+        declared_type = header[5:-7].lower()
+        if declared_type not in IMAGE_FORMATS.values():
+            raise ValueError(IMAGE_HINT)
+    data = "".join(data.split())
+    if not data:
+        raise ValueError("This image is empty. Upload it again.")
+    if len(data) > MAX_IMAGE_B64:
+        raise ValueError("This image is too large. Keep each photo at or below 6 MB.")
+    try:
+        decoded = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Invalid base64 image data. Upload the image again.") from None
+
+    try:
+        with PILImage.open(io.BytesIO(decoded), formats=tuple(IMAGE_FORMATS)) as image:
+            image_format = image.format
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise ValueError("This image has too many pixels. Resize it to 40 megapixels or less.")
+            if getattr(image, "is_animated", False):
+                raise ValueError("This image is animated. Upload a still frame instead.")
+            image.verify()
+        with PILImage.open(io.BytesIO(decoded), formats=(image_format,)) as image:
+            image.load()
+    except PILImage.DecompressionBombError:
+        raise ValueError("This image has too many pixels. Resize it to 40 megapixels or less.") from None
+    except (OSError, EOFError, SyntaxError):
+        raise ValueError(f"This image could not be read. {IMAGE_HINT}") from None
+    if declared_type and declared_type != IMAGE_FORMATS[image_format]:
+        raise ValueError("The image format does not match its data URL. Upload it again in the correct format.")
+    return data
+
+
 def _uploads(images):
     if len(images) > MAX_IMAGES:
         raise HTTPException(400, f"at most {MAX_IMAGES} images per message")
-    uploads = {}
-    for n, img in enumerate(images):
-        data = img.data.split(",", 1)[1] if img.data.startswith("data:") else img.data
-        if len(data) > MAX_IMAGE_B64:
-            raise HTTPException(400, "image too large, keep each photo under about 6 MB")
-        uploads[img.id or f"img{n + 1}-{uuid.uuid4().hex[:4]}"] = data
-    return uploads
+    uploads, errors = {}, []
+    for position, img in enumerate(images, start=1):
+        image_id = (img.id or "").strip() or f"img{position}-{uuid.uuid4().hex[:4]}"
+        try:
+            if image_id in uploads:
+                raise ValueError("This image ID is already in use. Give each upload a different ID.")
+            uploads[image_id] = _validated_image(img.data)
+        except ValueError as exc:
+            errors.append({"position": position, "image_id": image_id, "reason": str(exc)})
+    if errors and not uploads:
+        raise HTTPException(400, {"message": "No images could be uploaded. Please re-upload the photos.",
+                                  "upload_errors": errors})
+    return uploads, errors
 
 
 def _history(history):
@@ -112,10 +163,15 @@ def _prefs(req):
     return prefs
 
 
-def _run(req, on_progress=None):
-    uploads = _uploads(req.images)  # check the photos before anything else
-    return run_agent(req.message, req.user_id, make_llm(), history=_history(req.history),
-                     uploads=uploads, on_progress=on_progress, preferences=_prefs(req))
+def _run(req, uploads, upload_errors, on_progress=None):
+    result = run_agent(req.message, req.user_id, make_llm(), history=_history(req.history),
+                       uploads=uploads, on_progress=on_progress, preferences=_prefs(req))
+    result["closet"] = _closet(req.user_id)
+    if upload_errors:
+        result["upload_errors"] = upload_errors
+        notices = "\n".join(f"Photo {error['position']} skipped. {error['reason']}" for error in upload_errors)
+        result["reply"] = notices + "\n\n" + result["reply"]
+    return result
 
 
 def _closet(user_id):
@@ -134,14 +190,13 @@ def health():
 @app.post("/chat")
 def chat(req: ChatRequest):
     """One request, one answer. Use /chat/stream if you want the progress steps live."""
+    uploads, upload_errors = _uploads(req.images)
     try:
-        result = _run(req)
+        return _run(req, uploads, upload_errors)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(502, f"agent failed: {e}")
-    result["closet"] = _closet(req.user_id)
-    return result
 
 
 @app.post("/chat/stream")
@@ -149,14 +204,12 @@ def chat_stream(req: ChatRequest):
     """Server-sent events. Each line is `data: {json}`. You get tool_start / tool_end
     events while the agent works, then one {"type": "result", ...} with the same body
     /chat returns, or {"type": "error", "message": "..."}."""
-    uploads = _uploads(req.images)  # validate before we start streaming
+    uploads, upload_errors = _uploads(req.images)  # validate before we start streaming
     events = queue.Queue()
 
     def work():
         try:
-            result = run_agent(req.message, req.user_id, make_llm(), history=_history(req.history),
-                               uploads=uploads, on_progress=events.put, preferences=_prefs(req))
-            result["closet"] = _closet(req.user_id)
+            result = _run(req, uploads, upload_errors, on_progress=events.put)
             events.put({"type": "result", **result})
         except Exception as e:
             events.put({"type": "error", "message": str(e)})

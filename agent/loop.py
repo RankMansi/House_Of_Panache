@@ -134,7 +134,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     state = ctx["state"]
     if state["outfits"]:
         _remember_shown(user_id, state, ctx["conversation"])
-    return {
+    result = {
         "reply": _say_if_placeholder(_drop_fake_links(reply.content or "", state), state),
         "outfits": _outfit_cards(state),
         "listings": list(state["listings"].values()),
@@ -142,6 +142,12 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         "trace": trace,
         "hit_tool_limit": hit_limit,
     }
+    photo_errors = list(state.get("closet_photo_errors", {}).values())
+    if photo_errors:
+        result["closet_photo_errors"] = photo_errors
+        notices = "\n".join(dict.fromkeys(error["reason"] for error in photo_errors))
+        result["reply"] = "\n\n".join(filter(None, (notices, result["reply"])))
+    return result
 
 
 def _remember_shown(user_id, state, conversation):

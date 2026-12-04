@@ -40,21 +40,21 @@ def analyze_closet(args, ctx):
         try:
             raw = ai.ask_json(PROMPT, image_b64)
         except Exception:  # one bad photo shouldn't lose the rest
-            skipped.append({"image_id": image_id, "reason": "photo analysis failed, please retry this photo"})
+            skipped.append({"image_id": image_id, "reason": "Photo analysis failed. Please re-upload this photo."})
             continue
         verdict = raw.get("is_clothing") if isinstance(raw, dict) else None
         if verdict is False:
-            skipped.append({"image_id": image_id, "reason": "doesn't look like a clothing item"})
+            skipped.append({"image_id": image_id, "reason": "No garment was identified. Please retake the photo with one garment in view."})
             continue
         if verdict is not True:
-            skipped.append({"image_id": image_id, "reason": "could not identify a garment, try a clearer photo of one item"})
+            skipped.append({"image_id": image_id, "reason": "The garment wasn't clear. Please retake a clearer photo of one item."})
             continue
         garment_type = _text(raw.get("type")).lower()
         category = _text(raw.get("category")).lower()
         if category not in CATEGORIES:
             category = guess_category(garment_type)
         if not category or garment_type in {"", "item", "unknown", "unclear", "unsure", "n/a"}:
-            skipped.append({"image_id": image_id, "reason": "could not identify the garment type, try a clearer photo"})
+            skipped.append({"image_id": image_id, "reason": "The garment type wasn't clear. Please retake a clearer photo."})
             continue
         tags = raw.get("style_tags")
         if isinstance(tags, str):
@@ -72,6 +72,12 @@ def analyze_closet(args, ctx):
             "description": _text(raw.get("description"))[:120],
         })
     ctx["state"]["analyzed_items"] = {i["item_id"]: i for i in items}
+    photo_errors = ctx["state"].setdefault("closet_photo_errors", {})
+    for item in items:
+        photo_errors.pop(item["image_id"], None)
+    for error in skipped:
+        if error["image_id"] in uploads:
+            photo_errors[error["image_id"]] = error
     out = {"items": items}
     if skipped:
         out["skipped"] = skipped
