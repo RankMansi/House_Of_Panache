@@ -4,6 +4,7 @@ from agent import ai, run_agent, store
 from agent.llm import DEMO_SCRIPT, FakeLLM
 from agent.tools import TOOLS
 from agent.tools.search import asks_budget, conversation_budget, search_products
+from agent.tools.eligibility import valid_merchant_url
 from agent.tools.shopify import CatalogError, _to_listing
 from run_demo import scripted_model
 
@@ -78,6 +79,139 @@ def test_catalog_search_keeps_only_confirmed_usd_prices():
     assert [item["id"] for item in result["listings"]] == ["s1"]
     assert list(request["state"]["listings"]) == ["s1"]
     assert _to_listing({"variants": [{"id": "missing", "price": {"amount": 1000}}]})["currency"] is None
+
+
+@pytest.mark.parametrize("link", [
+    None, "", "javascript:alert(1)", "/products/jacket", "https://", "https://vendor.example:bad/a",
+    "https://user@vendor.example/a", "https://vendor.example/a\n", "https://vendor..example/a",
+])
+def test_live_listings_need_a_valid_merchant_link(link):
+    candidate = dict(listing(1, 20), url=link)
+    result = run_agent("Find tops under $50", "u1", FakeLLM(DEMO_SCRIPT),
+                       tools=tools_with_search(lambda q, **kwargs: [candidate]))
+
+    assert result["listings"] == result["outfits"] == []
+    assert not valid_merchant_url(link)
+
+
+@pytest.mark.parametrize(("request_text", "history", "form"), [
+    ("Find a jacket under $50 in size M", [], {}),
+    ("Find a jacket under $50", [], {"size": "Medium"}),
+    ("Show me cheaper jackets", [{"role": "user", "content": "Find a jacket in size M"}], {"budget_max": 50}),
+])
+def test_size_filters_mismatches_and_discloses_unknowns(request_text, history, form):
+    found = [dict(listing(1, 20), title="Denim jacket size XL"),
+             dict(listing(2, 20), title="Wool jacket size M."),
+             dict(listing(3, 20), title="Canvas jacket"),
+             dict(listing(4, 20), title="Denim jacket size M", size="XL"),
+             dict(listing(5, 20), title="Vintage jacket size M/L")]
+    script = [[("search_products", {"query": "jacket"})], [("rank_products", {})],
+              [("recommend_outfits", {"single_item": True})], "Here are your jackets."]
+    result = run_agent(request_text, "u1", FakeLLM(script), history=history, preferences=form,
+                       tools=tools_with_search(lambda q, **kwargs: found))
+
+    assert {item["id"]: item["size_status"] for item in result["listings"]} == {
+        "s2": "match", "s3": "unverified", "s5": "unverified",
+    }
+    assert "sizes are unverified" in result["reply"]
+    assert {item["id"] for card in result["outfits"] for item in card["listings"]} == {"s2", "s3", "s5"}
+
+
+def test_size_selection_uses_matching_variant_with_its_own_price_and_link():
+    product = {"id": "p1", "title": "Jacket", "variants": [
+        {"id": "wrong", "url": "https://shop.example/xl", "price": {"amount": 2500, "currency": "USD"},
+         "condition": ["secondhand"], "options": [{"name": "Size", "label": "XL"}]},
+        {"id": "right", "url": "https://shop.example/m", "price": {"amount": 3000, "currency": "USD"},
+         "condition": ["secondhand"], "options": [{"name": "Size", "label": "Medium"}]},
+    ]}
+    found = [_to_listing(product, variant) for variant in product["variants"]]
+    context = {"shopping_request": "Jacket size M under $50", "state": {"listings": {}}}
+    search_products({"query": "jacket", "budget_max": 50}, context, _search=lambda q, **kwargs: found)
+    selected, = context["state"]["listings"].values()
+    assert (selected["id"], selected["size_status"], selected["price"], selected["url"]) == (
+        "right", "match", 30, "https://shop.example/m")
+
+
+@pytest.mark.parametrize(("message", "form"), [
+    ("Find jackets in both size XS and S under $50", {}),
+    ("Find jackets in size XS and size S under $50", {}),
+    ("Find jackets under $50", {"size": "XS / S"}),
+])
+def test_multiple_letter_sizes_keep_each_match_and_show_unverified(message, form):
+    found = [dict(listing(1, 20), title="Denim jacket", size="Extra Small"),
+             dict(listing(2, 20), title="Wool jacket size S"),
+             dict(listing(3, 20), title="Leather jacket", size="Medium"),
+             dict(listing(4, 20), title="Canvas jacket", size="Custom Fit"),
+             dict(listing(5, 20), title="Linen jacket size XS/S")]
+    context = {"shopping_request": message, "preferences": form, "state": {"listings": {}}}
+    result = search_products({"query": "jackets", "budget_max": 50}, context, _search=lambda q, **kw: found)
+
+    assert {item["id"]: item["size_status"] for item in result["listings"]} == {
+        "s1": "match", "s2": "match", "s4": "unverified", "s5": "unverified",
+    }
+
+
+@pytest.mark.parametrize(("message", "form"), [
+    ("Find dresses in sizes 2, 4, or 6 under $50", {}),
+    ("Find dresses under $50", {"size": "2, 4, 6"}),
+])
+def test_multiple_numeric_sizes_reject_other_numbers_without_hiding_uncertain_sizes(message, form):
+    found = [dict(listing(i, 20), title=f"Dress size {size}") for i, size in
+             enumerate(("2", "4", "6", "8", "2–6", "UK 4"), start=1)]
+    context = {"shopping_request": message, "preferences": form, "state": {"listings": {}}}
+    result = search_products({"query": "dresses", "budget_max": 50}, context, _search=lambda q, **kw: found)
+
+    assert {item["id"]: item["size_status"] for item in result["listings"]} == {
+        "s1": "match", "s2": "match", "s3": "match", "s5": "unverified", "s6": "unverified",
+    }
+
+
+def test_extended_and_zero_sizes_preserve_distinct_labels():
+    found = [dict(listing(i, 20), title="Dress", size=size) for i, size in
+             enumerate(("XXXL", "5XL", "2X", "00", "0", "one size fits all"), start=1)]
+    for preferred, expected in (("3XL, 5XL", {"s1", "s2"}), ("00", {"s4"}), ("one size", {"s6"})):
+        context = {"shopping_request": "Find dresses under $50", "preferences": {"size": preferred},
+                   "state": {"listings": {}}}
+        result = search_products({"query": "dresses", "budget_max": 50}, context, _search=lambda q, **kw: found)
+        assert {item["id"] for item in result["listings"] if item["size_status"] == "match"} == expected
+        if preferred == "00":
+            assert "s5" not in {item["id"] for item in result["listings"]}
+
+
+def test_shoe_size_does_not_filter_apparel_and_keeps_other_size_systems_unverified():
+    found = [
+        dict(listing(1, 20), title="Sneakers size US 9"),
+        dict(listing(2, 20), title="Sneakers size UK 8"),
+        dict(listing(3, 20), title="Sneakers size US 8"),
+        dict(listing(4, 20), title="Jacket size 12"),
+    ]
+    context = {"shopping_request": "Find sneakers in size US 8 under $50", "state": {"listings": {}}}
+    search_products({"query": "sneakers", "budget_max": 50}, context, _search=lambda q, **kwargs: found)
+    visible = context["state"]["listings"]
+    assert {i: row.get("size_status") for i, row in visible.items()} == {
+        "s2": "unverified", "s3": "match", "s4": None,
+    }
+
+
+def test_outfit_extra_search_rejects_linkless_items_without_applying_top_size_to_shoes(monkeypatch):
+    def find(query, **kwargs):
+        if query == "top":
+            return [dict(listing(1, 20), title="Tee size M"),
+                    dict(listing(2, 20), title="Tee size XL")]
+        if query == "shoes":
+            return [dict(listing(3, 10), title="Sneakers size 8", url=None),
+                    dict(listing(4, 15), title="Boots size 8")]
+        return [dict(listing(5, 10), title="Jeans size 28")]
+
+    monkeypatch.setattr("agent.tools.search.shopify_search", find)
+    script = [[("search_products", {"query": "top"})], [("rank_products", {})],
+              [("recommend_outfits", {})], "Here is your outfit."]
+    result = run_agent("Find a top in size M with shoes under $50", "u1", FakeLLM(script))
+
+    card, = result["outfits"]
+    assert {item["id"] for item in card["listings"]} == {"s1", "s4", "s5"}
+    assert next(item for item in card["listings"] if item["id"] == "s4").get("size_status") is None
+    assert {item["id"] for item in result["listings"]} == {"s1", "s4", "s5"}
 
 
 def test_budget_and_secondhand_are_enforced_in_code():

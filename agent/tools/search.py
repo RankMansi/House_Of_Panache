@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .categories import guess_category
+from .eligibility import requested_sizes, size_status, valid_merchant_url
 from .exclusions import matches_exclusion, request_exclusions
 from .shopify import CatalogError, shopify_search
 
@@ -157,7 +158,9 @@ def search_products(args, ctx, _search=None):
 
     # enforce the filters in code instead of trusting the search or the model
     exclusions = request_exclusions(ctx)
-    kept = []
+    target_sizes, target_category = requested_sizes(ctx, query)
+    eligible = {}
+    missing_link = wrong_size = 0
     for l in listings:
         if l.get("currency") != "USD":
             continue
@@ -169,7 +172,19 @@ def search_products(args, ctx, _search=None):
             continue
         if exclusions and matches_exclusion(exclusions, l["title"], guess_category(l["title"])):
             continue
-        kept.append(l)
+        if source == "shopify" and not valid_merchant_url(l.get("url")):
+            missing_link += 1
+            continue
+        status = size_status(l, target_sizes, target_category)
+        if status == "mismatch":
+            wrong_size += 1
+            continue
+        candidate = {**l, "size_status": status} if status else l
+        product_id = l.get("product_id") or l["id"]
+        previous = eligible.get(product_id)
+        if previous is None or (status == "match" and previous.get("size_status") != "match"):
+            eligible[product_id] = candidate
+    kept = list(eligible.values())
 
     # "show me 2 more": leave out what the last answer in this conversation showed, unless
     # nothing else is left. only when the user asks for more or different things: "make it
@@ -192,7 +207,8 @@ def search_products(args, ctx, _search=None):
 
     # the model only needs a short version. full data stays in state for the frontend
     short = [
-        {"id": l["id"], "title": l["title"][:80], "price": l["price"], "seller": l["seller"]}
+        {"id": l["id"], "title": l["title"][:80], "price": l["price"], "seller": l["seller"],
+         **({"size": l.get("size"), "size_status": l["size_status"]} if l.get("size_status") else {})}
         for l in kept
     ]
     out = {"source": source, "count": len(short), "listings": short}
@@ -201,6 +217,18 @@ def search_products(args, ctx, _search=None):
         note = f"{note}. {limitation}" if note else limitation
     if budget_note:
         note = f"{note}. {budget_note}" if note else budget_note
+    if missing_link:
+        reason = f"Skipped {missing_link} result(s) with unusable merchant links."
+        note = f"{note} {reason}" if note else reason
+    if wrong_size:
+        reason = f"Skipped {wrong_size} result(s) with mismatched sizes."
+        note = f"{note} {reason}" if note else reason
+    if not kept and (missing_link or wrong_size):
+        reason = "No eligible listings remained. Try a different search or size."
+        note = f"{note} {reason}"
+    if any(l.get("size_status") == "unverified" for l in kept):
+        limitation = "Some sizes are unverified. Check the merchant's size details before buying."
+        note = f"{note}. {limitation}" if note else limitation
     if note:
         out["note"] = note
     return out

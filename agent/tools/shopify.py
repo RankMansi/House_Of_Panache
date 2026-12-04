@@ -59,23 +59,28 @@ def shopify_search(query, budget_max=None, limit=10, image_b64=None, image_type=
         raise CatalogError("catalog returned an error")
 
     products = result.get("structuredContent", {}).get("products", [])
-    return [l for l in (_to_listing(p) for p in products) if l]
+    return [listing for product in products for variant in product.get("variants") or []
+            if (listing := _to_listing(product, variant))]
 
 
-def _to_listing(product):
-    """Flatten one catalog product into the listing shape the rest of the app uses."""
-    variants = product.get("variants") or []
-    if not variants:
+def _to_listing(product, variant=None):
+    """Flatten one catalog variant and preserve its own price, size, and link."""
+    v = variant if variant is not None else next(iter(product.get("variants") or []), None)
+    if v is None:
         return None
-    v = variants[0]
     price = v.get("price") or {}
     if price.get("amount") is None:
         return None
     media = v.get("media") or product.get("media") or []
     seller = v.get("seller") or {}
+    size = next((option["label"] for option in v.get("options") or []
+                 if isinstance(option, dict) and str(option.get("name", "")).strip().lower() == "size"
+                 and isinstance(option.get("label"), str) and option["label"].strip()), None)
     return {
         "id": v.get("id") or product.get("id"),
         "title": product.get("title", ""),
+        "product_id": product.get("id"),
+        "size": size,
         "price": price["amount"] / 100,
         "currency": price.get("currency"),
         "image_url": media[0].get("url") if media else None,

@@ -142,6 +142,10 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         "trace": trace,
         "hit_tool_limit": hit_limit,
     }
+    shown = [listing for outfit in result["outfits"] for listing in outfit["listings"]] or result["listings"]
+    if any(listing.get("size_status") == "unverified" for listing in shown):
+        notice = "Some sizes are unverified. Check the merchant’s size details before buying."
+        result["reply"] = "\n\n".join(filter(None, (result["reply"], notice)))
     photo_errors = list(state.get("closet_photo_errors", {}).values())
     if photo_errors:
         result["closet_photo_errors"] = photo_errors

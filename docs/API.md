@@ -69,6 +69,13 @@ listings in that outfit add up to (closet pieces are free) and stays within `bud
 show `reply`. Prices and links in the cards come straight from the search results, not from
 the model.
 
+Live listings require an HTTP(S) merchant link. When a recognized size is requested, listings
+with a known mismatch are skipped. Listing cards may include `size` from the catalog variant
+and `size_status` of `match` or `unverified`. Check the merchant's sizing if unverified.
+Users can give several acceptable sizes in chat, such as “size XS and S” or “sizes 2, 4, or 6,”
+or send a list as text in the size form, such as `"XS, S"`. Sizing systems are compared without
+conversion. Brand-specific labels and ambiguous ranges can remain unverified.
+
 ## POST /chat/stream
 
 Same body. Returns server-sent events, one `data: {json}` per line, for the progress panel:
