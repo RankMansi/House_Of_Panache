@@ -1,10 +1,9 @@
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import OutfitSpread from "../components/OutfitSpread";
-import type { Outfit } from "../lib/api";
 import { issueNumber, longDate } from "../lib/format";
-import { RackBand, SPECIMEN_ART, Storefront } from "./art";
+import { RackBand, Storefront } from "./art";
 import Eras from "./Eras";
+import StudioSpecimen from "./StudioSpecimen";
 
 const NAV = [
   ["Front page", "#front"],
@@ -53,32 +52,7 @@ const STEPS = [
   },
 ];
 
-const SPECIMEN: Outfit = {
-  title: "Outfit 1",
-  why: "Your light-wash low-rise jeans and white sneakers already do the heavy lifting. A pink baby tee finishes the Y2K brunch look for well under budget.",
-  closet_items: [
-    { item_id: "demo-jeans", category: "bottom", type: "jeans", color: "light blue", style_tags: ["y2k"], photo_url: SPECIMEN_ART.jeans },
-    { item_id: "demo-sneakers", category: "shoes", type: "sneakers", color: "white", style_tags: ["casual"], photo_url: SPECIMEN_ART.sneakers },
-  ],
-  listings: [
-    {
-      id: "demo-tee",
-      title: "Vintage Y2K Pink Butterfly Baby Tee",
-      price: 24.49,
-      currency: "USD",
-      image_url: SPECIMEN_ART.babyTee,
-      url: null,
-      seller: "Ragstock",
-      condition: ["secondhand"],
-      available: true,
-      source: "shopify",
-      size: "S",
-      size_status: "match",
-    },
-  ],
-  total_price: 24.49,
-  budget_max: 50,
-};
+const MAKERS = ["Mansi Rank", "Farah Song", "Esha Gohil", "Hailey Gamer"];
 
 const BUBBLES = [
   { who: "you", text: "something y2k for brunch, under $50 · size S" },
@@ -92,6 +66,35 @@ function StudioStamp({ className = "" }: { className?: string }) {
     <button type="button" onClick={() => navigate("/studio")} className={`stamp stamp-solid text-xs ${className}`}>
       Enter the Studio
     </button>
+  );
+}
+
+function InkHeart() {
+  return (
+    <motion.svg
+      viewBox="0 0 24 22"
+      className="mx-0.5 inline-block h-[0.85em] w-[0.85em] align-[-0.12em] text-oxblood"
+      aria-hidden
+    >
+      <motion.path
+        d="M12 20C12 20 3 13.6 3 8.2A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 9 1.2C21 13.6 12 20 12 20Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        initial={{ pathLength: 0 }}
+        whileInView={{ pathLength: 1 }}
+        viewport={{ once: true }}
+        transition={{ duration: 0.85, ease: "easeInOut", delay: 0.2 }}
+      />
+      <motion.path
+        d="M12 20C12 20 3 13.6 3 8.2A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 9 1.2C21 13.6 12 20 12 20Z"
+        fill="currentColor"
+        initial={{ opacity: 0 }}
+        whileInView={{ opacity: 1 }}
+        viewport={{ once: true }}
+        transition={{ duration: 0.35, delay: 0.85 }}
+      />
+    </motion.svg>
   );
 }
 
@@ -293,9 +296,9 @@ export default function Landing() {
         <section className="border-t-2 border-ink">
           <div className="px-4 pt-12 text-center sm:px-8 lg:px-12">
             <p className="label text-oxblood">Exhibit A</p>
-            <h2 className="mt-2 font-display text-4xl font-black sm:text-5xl">A specimen from the Studio</h2>
+            <h2 className="mt-2 font-display text-4xl font-black sm:text-5xl">A morning in the fitting room</h2>
             <p className="mx-auto mt-2 max-w-xl font-serif italic text-ink-soft">
-              This is what a real answer looks like: two pieces you own, one secondhand find, and the receipt.
+              The same Studio answer, opened on the table: what you already own, the one piece worth buying, and the slip that proves the price.
             </p>
           </div>
           <div className="relative mt-8 h-[300px] overflow-hidden sm:h-[340px]">
@@ -323,9 +326,8 @@ export default function Landing() {
             </div>
           </div>
           <div className="bg-paper-deep/60 px-4 py-10 sm:px-8 lg:px-12">
-            <div className="mx-auto max-w-4xl">
-              <OutfitSpread outfit={SPECIMEN} index={0} />
-              <p className="mt-3 text-center font-mono text-xs text-ink-soft">Illustrations stand in for photos. In the Studio, these are your photos and the shop's.</p>
+            <div className="mx-auto max-w-6xl">
+              <StudioSpecimen />
             </div>
           </div>
         </section>
@@ -357,7 +359,7 @@ export default function Landing() {
         </section>
 
         {/* classifieds footer */}
-        <footer className="border-t-[3px] border-double border-ink px-4 pb-28 pt-8 sm:px-8 lg:px-12">
+        <footer className="border-t-[3px] border-double border-ink px-4 pb-36 pt-8 sm:px-8 lg:px-12">
           <p className="label text-center">Classifieds</p>
           <div className="mt-4 grid gap-4 font-mono text-xs sm:grid-cols-4">
             {[
@@ -371,9 +373,46 @@ export default function Landing() {
               </p>
             ))}
           </div>
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-ink pt-3">
-            <p className="font-display text-xl font-black">House of Panache</p>
-            <p className="label text-[0.6rem]">COMS 4995 · Agentic Divas.exe</p>
+          <div className="mt-12 border-t-[3px] border-double border-ink pt-8">
+            <div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
+              <p className="max-w-xs font-serif text-lg italic leading-snug text-ink-soft">
+                The daily paper of a very small secondhand atelier. We link out. We never buy.
+              </p>
+              <div className="ml-auto flex items-center gap-4 pr-16 sm:gap-5 sm:pr-28">
+                <motion.div
+                  className="flex h-[4.25rem] w-[4.25rem] shrink-0 items-center justify-center rounded-full border-2 border-oxblood text-oxblood"
+                  style={{ boxShadow: "inset 0 0 0 3px var(--color-paper), inset 0 0 0 4.5px var(--color-oxblood)" }}
+                  initial={{ scale: 1.4, opacity: 0, rotate: -18 }}
+                  whileInView={{ scale: 1, opacity: 1, rotate: -6 }}
+                  viewport={{ once: true, margin: "-20px" }}
+                  transition={{ type: "spring", stiffness: 420, damping: 16 }}
+                  aria-hidden
+                >
+                  <span className="font-display text-xl font-black tracking-tight">AD</span>
+                </motion.div>
+                <div className="text-right">
+                  <p className="font-display text-[1.85rem] font-black leading-none tracking-tight sm:text-[2.15rem]">House of Panache</p>
+                  <motion.span
+                    className="ml-auto mt-2.5 block h-px bg-oxblood"
+                    initial={{ width: 0 }}
+                    whileInView={{ width: "100%" }}
+                    viewport={{ once: true }}
+                    transition={{ duration: 0.7, ease: "easeOut", delay: 0.15 }}
+                    aria-hidden
+                  />
+                  <p className="mt-2.5 font-serif text-lg italic leading-snug text-ink-soft">
+                    made with <InkHeart />
+                    <span className="sr-only">love </span>
+                    by <span className="font-display text-[1.05rem] font-bold not-italic text-ink">Agentic Divas</span>
+                  </p>
+                  <p className="mt-3 font-mono text-[0.78rem] leading-relaxed">
+                    {MAKERS[0]} <span className="text-oxblood">·</span> {MAKERS[1]}
+                    <br />
+                    {MAKERS[2]} <span className="text-oxblood">·</span> {MAKERS[3]}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         </footer>
       </main>
