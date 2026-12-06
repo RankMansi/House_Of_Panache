@@ -52,7 +52,7 @@ const STEPS = [
   },
 ];
 
-const MAKERS = ["Mansi Rank", "Farah Song", "Esha Gohil", "Hailey Gamer"];
+const MAKERS = ["Esha Gohil", "Farah Song", "Hailey Gamer", "Mansi Rank"];
 
 const BUBBLES = [
   { who: "you", text: "something y2k for brunch, under $50 · size S" },
@@ -95,6 +95,57 @@ function InkHeart() {
         transition={{ duration: 0.35, delay: 0.85 }}
       />
     </motion.svg>
+  );
+}
+
+const RING = "M110 110 m-84 0 a84 84 0 1 1 168 0 a84 84 0 1 1 -168 0";
+
+function MakersSeal() {
+  return (
+    <motion.div
+      className="relative h-44 w-44 shrink-0 text-ink sm:h-52 sm:w-52"
+      initial={{ scale: 1.35, opacity: 0, rotate: -14 }}
+      whileInView={{ scale: 1, opacity: 1, rotate: 0 }}
+      viewport={{ once: true, margin: "-20px" }}
+      transition={{ type: "spring", stiffness: 380, damping: 18 }}
+    >
+      <ul className="sr-only">
+        {MAKERS.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+      <div className="absolute inset-0 animate-[spin_70s_linear_infinite] hover:[animation-play-state:paused]">
+        <svg viewBox="0 0 220 220" className="h-full w-full" aria-hidden>
+          <defs>
+            <path id="makers-ring" d={RING} />
+          </defs>
+          <text fontFamily="Oswald, sans-serif" fontSize="13" fontWeight="500" letterSpacing="2.4" fill="currentColor">
+            <textPath href="#makers-ring" textLength={2 * Math.PI * 84 - 4} lengthAdjust="spacing">
+              {MAKERS.map((name) => (
+                <tspan key={name}>
+                  {name.toUpperCase()}
+                  <tspan fill="#8b2420"> ♥ </tspan>
+                </tspan>
+              ))}
+            </textPath>
+          </text>
+        </svg>
+      </div>
+      <svg viewBox="0 0 220 220" className="pointer-events-none absolute inset-0 h-full w-full" fill="none" aria-hidden>
+        <circle cx="110" cy="110" r="104" stroke="#1b1712" strokeWidth="1.2" />
+        <circle cx="110" cy="110" r="68" stroke="#8b2420" strokeWidth="1.6" />
+        <circle cx="110" cy="110" r="63" stroke="#8b2420" strokeWidth="0.8" />
+        <text x="110" y="92" textAnchor="middle" fontFamily="Oswald, sans-serif" fontSize="8" letterSpacing="2.5" fill="#8b2420">
+          MADE BY
+        </text>
+        <text x="110" y="126" textAnchor="middle" fontFamily="Playfair Display, serif" fontSize="38" fontWeight="900" fill="#8b2420">
+          AD
+        </text>
+        <text x="110" y="143" textAnchor="middle" fontFamily="Oswald, sans-serif" fontSize="7" letterSpacing="2" fill="#8b2420">
+          EST · 2026
+        </text>
+      </svg>
+    </motion.div>
   );
 }
 
@@ -373,45 +424,55 @@ export default function Landing() {
               </p>
             ))}
           </div>
-          <div className="mt-12 border-t-[3px] border-double border-ink pt-8">
-            <div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
-              <p className="max-w-xs font-serif text-lg italic leading-snug text-ink-soft">
-                The daily paper of a very small secondhand atelier. We link out. We never buy.
-              </p>
-              <div className="ml-auto flex items-center gap-4 pr-16 sm:gap-5 sm:pr-28">
-                <motion.div
-                  className="flex h-[4.25rem] w-[4.25rem] shrink-0 items-center justify-center rounded-full border-2 border-oxblood text-oxblood"
-                  style={{ boxShadow: "inset 0 0 0 3px var(--color-paper), inset 0 0 0 4.5px var(--color-oxblood)" }}
-                  initial={{ scale: 1.4, opacity: 0, rotate: -18 }}
-                  whileInView={{ scale: 1, opacity: 1, rotate: -6 }}
-                  viewport={{ once: true, margin: "-20px" }}
-                  transition={{ type: "spring", stiffness: 420, damping: 16 }}
-                  aria-hidden
-                >
-                  <span className="font-display text-xl font-black tracking-tight">AD</span>
-                </motion.div>
-                <div className="text-right">
-                  <p className="font-display text-[1.85rem] font-black leading-none tracking-tight sm:text-[2.15rem]">House of Panache</p>
+          <div className="mt-12 border-t-[3px] border-double border-ink pt-10">
+            <div className="grid gap-10 lg:grid-cols-[1fr_auto] lg:items-center">
+              <div className="max-w-md">
+                <p className="label text-oxblood">Colophon</p>
+                <p className="mt-3 font-serif text-xl italic leading-snug text-ink-soft">
+                  The daily paper of a very small secondhand atelier. We link out. We never buy.
+                </p>
+                <ul className="mt-5 space-y-1.5 whitespace-nowrap font-mono text-[0.72rem] text-ink-soft">
+                  <li className="flex">
+                    <span>Set in</span>
+                    <span className="dotted-leader" />
+                    <span>Playfair, Garamond &amp; Courier</span>
+                  </li>
+                  <li className="flex">
+                    <span>Printed on</span>
+                    <span className="dotted-leader" />
+                    <span>secondhand pixels</span>
+                  </li>
+                  <li className="flex">
+                    <span>Filed for</span>
+                    <span className="dotted-leader" />
+                    <span>COMS 4995</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-end sm:pr-24 lg:pr-32">
+                <div className="text-center sm:text-right">
+                  <p className="font-display text-[2.1rem] font-black leading-none tracking-tight sm:text-[2.5rem]">House of Panache</p>
                   <motion.span
-                    className="ml-auto mt-2.5 block h-px bg-oxblood"
+                    className="mx-auto mt-3 block h-px bg-oxblood sm:mr-0"
                     initial={{ width: 0 }}
                     whileInView={{ width: "100%" }}
                     viewport={{ once: true }}
                     transition={{ duration: 0.7, ease: "easeOut", delay: 0.15 }}
                     aria-hidden
                   />
-                  <p className="mt-2.5 font-serif text-lg italic leading-snug text-ink-soft">
+                  <p className="mt-3 font-serif text-lg italic leading-snug text-ink-soft">
                     made with <InkHeart />
                     <span className="sr-only">love </span>
-                    by <span className="font-display text-[1.05rem] font-bold not-italic text-ink">Agentic Divas</span>
-                  </p>
-                  <p className="mt-3 font-mono text-[0.78rem] leading-relaxed">
-                    {MAKERS[0]} <span className="text-oxblood">·</span> {MAKERS[1]}
-                    <br />
-                    {MAKERS[2]} <span className="text-oxblood">·</span> {MAKERS[3]}
-                  </p>
-                </div>
+                    by <span className="font-display text-[1.1rem] font-bold not-italic text-ink">Agentic Divas</span>
+                  </p>                </div>
+                <MakersSeal />
               </div>
+            </div>
+
+            <div className="mt-10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-ink pt-3 font-mono text-[0.66rem] text-ink-soft sm:justify-between sm:pr-24 lg:pr-32">
+              <span>Nº{issueNumber()} · {longDate()}</span>
+              <span className="italic">All the news that fits.</span>
             </div>
           </div>
         </footer>
