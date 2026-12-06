@@ -47,6 +47,8 @@ agent/
 data/fallback_sample.json   placeholder backup data
 docs/TOOL_CONTRACTS.md      inputs/outputs for every tool
 docs/API.md                 endpoints for the frontend
+frontend/                   Vite + React app: landing page (/) and Studio (/studio)
+  README.md                 design brief, how it maps to the API, how to run it
 tests/
 ```
 
@@ -57,5 +59,5 @@ tests/
 - [x] `analyze_style`, `analyze_closet`, `save_closet`, `retrieve_memory`, `save_feedback`
 - [x] `rank_products`, `recommend_outfits`
 - [x] HTTP API for the frontend (`docs/API.md`)
-- [ ] frontend hookup
+- [x] frontend: landing page + Studio in `frontend/` (`cd frontend && npm install && npm run dev`)
 - [ ] real backup dataset

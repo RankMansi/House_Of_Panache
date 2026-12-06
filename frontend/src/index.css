@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f1e8d6;
+  --color-paper-deep: #e6d9bf;
+  --color-ink: #1b1712;
+  --color-ink-soft: #4a4036;
+  --color-oxblood: #8b2420;
+  --color-mustard: #c8963e;
+  --color-denim: #3e5a73;
+  --color-sage: #6f7d5c;
+  --color-darkroom: #15110d;
+  --color-receipt: #fbf8f1;
+
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-deco: "Limelight", "Playfair Display", serif;
+  --font-serif: "EB Garamond", Georgia, serif;
+  --font-label: "Oswald", "Arial Narrow", sans-serif;
+  --font-mono: "Courier Prime", "Courier New", monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-darkroom);
+    color: var(--color-ink);
+    font-family: var(--font-serif);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100vh;
+  }
+  ::selection {
+    background: var(--color-mustard);
+    color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 2px dashed var(--color-oxblood);
+    outline-offset: 3px;
+  }
+}
+
+/* paper grain over everything */
+.grain::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0.09;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.3 0 0 0 0 0.25 0 0 0 0 0.18 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+@layer components {
+  .sheet {
+    background-color: var(--color-paper);
+    background-image:
+      radial-gradient(ellipse at 20% 10%, #fff8e8aa, transparent 55%),
+      radial-gradient(ellipse at 90% 90%, #d9c59a55, transparent 60%);
+    box-shadow: 0 1px 0 #0001, 0 30px 60px -20px #000a, 0 0 0 1px #00000014;
+  }
+  .label {
+    font-family: var(--font-label);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    font-size: 0.68rem;
+  }
+  .rule-double {
+    border-top: 3px solid var(--color-ink);
+    box-shadow: 0 3px 0 0 var(--color-paper), 0 4px 0 0 var(--color-ink);
+  }
+  .dotted-leader {
+    flex: 1;
+    border-bottom: 1.5px dotted var(--color-ink-soft);
+    transform: translateY(-4px);
+    margin: 0 6px;
+  }
+  .stamp {
+    font-family: var(--font-label);
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    font-weight: 600;
+    border: 2px solid currentColor;
+    box-shadow: inset 0 0 0 2px var(--color-paper), inset 0 0 0 3px currentColor;
+    padding: 0.55rem 1rem;
+    transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .stamp-solid {
+    background: var(--color-oxblood);
+    color: var(--color-paper);
+    border-color: var(--color-oxblood);
+    box-shadow: inset 0 0 0 2px var(--color-oxblood), inset 0 0 0 3px var(--color-paper);
+  }
+  .stamp-solid:hover {
+    background: #6f1b18;
+    transform: rotate(-1deg);
+  }
+  .field {
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-bottom: 1.5px solid var(--color-ink);
+    font-family: var(--font-mono);
+    font-size: 0.95rem;
+    padding: 0.3rem 0.1rem;
+    outline: none;
+  }
+  .field:focus {
+    border-bottom-color: var(--color-oxblood);
+    background: #ffffff55;
+  }
+  .paper-shadow {
+    box-shadow: 0 1px 0 #0001, 0 12px 24px -12px #0006;
+  }
+  .sepia-photo {
+    filter: sepia(0.45) contrast(1.05) saturate(0.85);
+    transition: filter 0.4s ease;
+  }
+  .sepia-photo:hover,
+  .group:hover .sepia-photo {
+    filter: none;
+  }
+  .hatched {
+    background: repeating-linear-gradient(-45deg, var(--color-paper-deep) 0 6px, var(--color-paper) 6px 12px);
+  }
+  .receipt-edge {
+    position: relative;
+    background: var(--color-receipt);
+  }
+  .receipt-edge::before,
+  .receipt-edge::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 8px;
+    background:
+      linear-gradient(135deg, var(--color-receipt) 50%, transparent 50%) 0 0 / 10px 8px repeat-x,
+      linear-gradient(-135deg, var(--color-receipt) 50%, transparent 50%) 0 0 / 10px 8px repeat-x;
+  }
+  .receipt-edge::before {
+    top: -8px;
+    transform: rotate(180deg);
+  }
+  .receipt-edge::after {
+    bottom: -8px;
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-soft) transparent;
+  }
+}
+
+@keyframes develop {
+  0% { filter: sepia(1) brightness(0.25) contrast(1.3); }
+  60% { filter: sepia(0.8) brightness(0.8); }
+  100% { filter: sepia(0.2) brightness(1); }
+}
+.developing {
+  animation: develop 2.2s ease-in-out infinite alternate;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+.cursor-blink::after {
+  content: "▍";
+  margin-left: 2px;
+  animation: blink 1s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
