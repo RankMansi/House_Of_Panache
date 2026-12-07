@@ -46,21 +46,23 @@ function Dispatch({ lines, live }: { lines: TickerLine[]; live: boolean }) {
   if (!lines.length && !live) return null;
   return (
     <div className="border-l-2 border-mustard bg-darkroom/95 px-4 py-3 font-mono text-[0.75rem] text-paper shadow-inner">
-      <p className="label mb-1.5 text-[0.56rem] text-mustard">Dispatch · from the stylist's desk</p>
+      <p className="label mb-1.5 text-[0.62rem] text-mustard">Agent progress · each step the stylist takes, live</p>
       <ul className="space-y-1">
         {lines.map((l, i) => {
           const running = l.ok === undefined && live;
           return (
             <li key={i} className="flex items-center justify-between gap-3">
               <span className={running ? "cursor-blink" : ""}>
+                <span className="mr-2 text-mustard">{i + 1}</span>
                 {running ? <TypeLine text={l.label + "…"} /> : l.label}
+                <span className="ml-2 text-[0.6rem] opacity-60">{l.tool}</span>
               </span>
               {l.ok === true && <span className="border border-[#a9b892] px-1.5 text-[0.55rem] tracking-widest text-[#a9b892]">✓ DONE</span>}
               {l.ok === false && <span className="border border-[#e0826d] px-1.5 text-[0.55rem] tracking-widest text-[#e0826d]">✗ SNAG</span>}
             </li>
           );
         })}
-        {live && !lines.length && <li className="cursor-blink">Ringing the stylist</li>}
+        {live && !lines.length && <li className="cursor-blink">Starting: reading your closet and style</li>}
       </ul>
     </div>
   );
@@ -185,7 +187,7 @@ export default function FittingRoom(props: Props) {
     <div className="flex h-full flex-col">
       <header className="flex items-end justify-between gap-3 border-b-2 border-ink pb-2">
         <div>
-          <p className="label text-[0.6rem] text-oxblood">Panel II</p>
+          <p className="label text-[0.6rem] text-oxblood">Panel II · chat and outfits</p>
           <h2 className="font-display text-2xl font-black">The Fitting Room</h2>
         </div>
         <button type="button" onClick={props.onNewFitting} disabled={busy || !thread.length} className="stamp text-[0.58rem] disabled:opacity-40" title="Start a fresh conversation">
@@ -329,7 +331,7 @@ export default function FittingRoom(props: Props) {
               }
             }}
             rows={2}
-            placeholder={attachments.length ? (intent === "closet" ? "Add these to my closet." : "This is my moodboard. Find me pieces like this.") : "What's the occasion?"}
+            placeholder={attachments.length ? (intent === "closet" ? "Add these to my closet." : "This is my moodboard. Find me pieces like this.") : "Try: y2k top for brunch, under $50"}
             className="min-h-[52px] flex-1 resize-none border border-ink bg-receipt px-3 py-2 font-mono text-sm outline-none focus:border-oxblood"
             aria-label="Message the stylist"
           />
@@ -337,7 +339,7 @@ export default function FittingRoom(props: Props) {
             {busy ? "Sending…" : "Send"}
           </button>
         </div>
-        <div className="mt-2 hidden flex-wrap items-end justify-between gap-2 sm:flex">
+        <div data-tour="budget-size" className="mt-2 hidden flex-wrap items-end justify-between gap-2 sm:flex">
           <Measurements prefs={prefs} onChange={props.setPrefs} compact />
           <span className="hidden font-mono text-[0.6rem] text-ink-soft sm:inline">Enter to send · Shift+Enter for a new line</span>
         </div>

@@ -6,6 +6,7 @@ import { forgetUser, getUser } from "../lib/user";
 import FittingRoom, { type Attachment, type Intent, type Message, type TickerLine } from "./FittingRoom";
 import MembershipCard from "./MembershipCard";
 import MyCard, { budgetError, type Prefs } from "./MyCard";
+import Tour, { TOUR_KEY } from "./Tour";
 import Wardrobe from "./Wardrobe";
 
 type Tab = "wardrobe" | "fitting" | "card";
@@ -49,6 +50,14 @@ export default function Studio() {
   const [composerError, setComposerError] = useState<string | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>("fitting");
+  // the guided tour opens by itself the first time, and again from the header button
+  const [tour, setTour] = useState(() => {
+    try {
+      return localStorage.getItem(TOUR_KEY) !== "1";
+    } catch {
+      return true;
+    }
+  });
   const fileRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
 
@@ -272,6 +281,9 @@ export default function Studio() {
           The Atelier <span className="hidden font-serif text-sm italic text-paper/60 sm:inline">· House of Panache</span>
         </h1>
         <div className="flex items-center gap-4">
+          <button type="button" onClick={() => setTour(true)} className="border border-mustard px-2 py-0.5 font-mono text-[0.68rem] text-mustard hover:bg-mustard hover:text-darkroom">
+            ? How it works
+          </button>
           <span className="hidden items-center gap-1.5 font-mono text-[0.62rem] sm:flex" title={online === false ? "Can't reach the API server" : "API server reachable"}>
             <span className={`h-2 w-2 rounded-full ${online === false ? "bg-[#e0826d]" : online ? "bg-[#a9b892]" : "bg-paper/40"}`} />
             {online === false ? "Wire down" : "Wire live"}
@@ -321,6 +333,8 @@ export default function Studio() {
           <MyCard userId={user.id} name={user.name} record={record} prefs={prefs} onPrefs={setPrefs} onBurned={() => leave(true)} />
         </section>
       </main>
+
+      {tour && <Tour onClose={() => setTour(false)} />}
 
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-ink bg-paper lg:hidden" aria-label="Studio panels">
         {(

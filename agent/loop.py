@@ -1,6 +1,7 @@
 """The agent loop: ask the model what to do, run the tools it picks, feed the
 results back, repeat until it answers or hits the tool call limit."""
 import json
+import os
 import re
 import time
 
@@ -32,6 +33,25 @@ def new_state():
         "catalog_down": False,  # a search in this request fell back to the backup data
         "feedback": [],
     }
+
+
+def _trace(line):
+    """Show what the loop is doing in the terminal. Off unless PANACHE_TRACE=1."""
+    if os.environ.get("PANACHE_TRACE"):
+        print(line, flush=True)
+
+
+def _short(args, limit=90):
+    text = json.dumps(args, ensure_ascii=False)
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _outcome(result):
+    if "repeat" in result:
+        return "same call again, ran once"
+    if "error" in result:
+        return "error: " + str(result["error"])[:70]
+    return "done ok"
 
 
 def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progress=None,
@@ -74,7 +94,11 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     # always load memory first ourselves. the model sometimes skips it, and then
     # the outfits come back with nothing from the user's closet
     first = ToolCall(id="call_memory", name="retrieve_memory", args={"query": user_message})
+    lap = 1
+    _trace(f"\n[request] {user_message[:80]!r}")
+    _trace("[lap 1] code  -> retrieve_memory   (forced by code)")
     result = _run_tool(first, tools, ctx, emit)
+    _trace(f"[lap 1] {_outcome(result)}")
     calls_made += 1
     trace.append({"tool": first.name, "args": first.args, "ok": "error" not in result})
     messages.append({"role": "assistant", "content": None, "tool_calls": [
@@ -84,7 +108,9 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
 
     while True:
         reply = llm.complete(messages, TOOL_SCHEMAS)
+        lap += 1
         if not reply.tool_calls:
+            _trace("[end]   model replied with no tool call -> loop ends")
             break
 
         messages.append({
@@ -101,6 +127,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         # recommend_outfits. those run once and the copy gets the same result
         ran = {}
         for tc in reply.tool_calls:
+            _trace(f"[lap {lap}] model -> {tc.name}   {_short(tc.args)}")
             key = (tc.name, json.dumps(tc.args, sort_keys=True))
             earlier = ran.get(key) or (ran.get(tc.name) if tc.name in ONCE_PER_TURN else None)
             if earlier is not None:
@@ -123,9 +150,11 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
                     if "error" not in result:
                         used[tc.name] = used.get(tc.name, 0) + 1
                 trace.append({"tool": tc.name, "args": tc.args, "ok": "error" not in result})
+            _trace(f"[lap {lap}] {_outcome(result)}")
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 
         if hit_limit:
+            _trace("[end]   tool call limit reached -> the model has to answer now")
             messages.append({"role": "system", "content": WRAP_UP_PROMPT})
             reply = llm.complete(messages, None)  # no tools, it has to answer
             break

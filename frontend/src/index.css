@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #f1e8d6;
+  --color-paper: #f6efe1;
   --color-paper-deep: #e6d9bf;
   --color-ink: #1b1712;
-  --color-ink-soft: #4a4036;
+  --color-ink-soft: #2f2720;
   --color-oxblood: #8b2420;
   --color-mustard: #c8963e;
   --color-denim: #3e5a73;
@@ -14,7 +14,7 @@
 
   --font-display: "Playfair Display", Georgia, serif;
   --font-deco: "Limelight", "Playfair Display", serif;
-  --font-serif: "EB Garamond", Georgia, serif;
+  --font-serif: "Lora", "EB Garamond", Georgia, serif;
   --font-label: "Oswald", "Arial Narrow", sans-serif;
   --font-mono: "Courier Prime", "Courier New", monospace;
 }
@@ -46,7 +46,7 @@
   inset: 0;
   pointer-events: none;
   z-index: 60;
-  opacity: 0.09;
+  opacity: 0.04;
   mix-blend-mode: multiply;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.3 0 0 0 0 0.25 0 0 0 0 0.18 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }

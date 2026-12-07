@@ -214,7 +214,7 @@ export default function Wardrobe({ userId, closet, loading, onChange, onDropFile
     <div className="flex h-full flex-col">
       <header className="flex items-end justify-between border-b-2 border-ink pb-2">
         <div>
-          <p className="label text-[0.6rem] text-oxblood">Panel I</p>
+          <p className="label text-[0.6rem] text-oxblood">Panel I · your closet</p>
           <h2 className="font-display text-2xl font-black">The Wardrobe</h2>
         </div>
         <p className="font-mono text-xs" aria-live="polite">
@@ -296,7 +296,7 @@ export default function Wardrobe({ userId, closet, loading, onChange, onDropFile
         ) : (
           <>
             <p className="mt-1 font-display text-lg italic">Develop new pieces</p>
-            <p className="font-mono text-[0.65rem] opacity-80">Drop photos, one garment each. JPEG, PNG or WebP.</p>
+            <p className="font-mono text-[0.65rem] opacity-80">Upload closet photos here. One garment each. JPEG, PNG or WebP.</p>
           </>
         )}
       </label>

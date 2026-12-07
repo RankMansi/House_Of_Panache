@@ -1,70 +1,37 @@
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { issueNumber, longDate } from "../lib/format";
-import { RackBand, Storefront } from "./art";
-import Eras from "./Eras";
+import { RackBand, SPECIMEN_ART, Storefront } from "./art";
 import StudioSpecimen from "./StudioSpecimen";
 
-const NAV = [
-  ["Front page", "#front"],
-  ["The closet", "#the-closet"],
-  ["The hunt", "#the-hunt"],
-  ["The fitting", "#the-fitting"],
-  ["The fine print", "#the-fine-print"],
+const HOW = [
+  ["Press Enter the Studio.", "No login. It opens your own studio with three panels."],
+  ["Fill your closet, on the left.", "Upload photos of clothes you already own, one garment per photo."],
+  ["Search, in the middle.", "Type the occasion and your budget, for example: y2k top for brunch, under $50."],
+  ["Get your outfits.", "Each one mixes your own pieces with secondhand finds, with prices and real shop links. Press ♥ or ✗ and it learns your taste."],
 ];
 
 const FORECAST = [
-  ["Denim", "40% chance", "light wash, low rise"],
-  ["Leather", "light showers", "bombers, mostly"],
-  ["Y2K", "heatwave", "baby tees everywhere"],
-  ["Tweed", "clear skies", "blazers return"],
-  ["Linen", "gentle breeze", "wrinkles welcome"],
-];
-
-const STEPS = [
-  {
-    id: "the-closet",
-    n: "I",
-    title: "Bring your closet.",
-    body: "Photograph up to ten pieces you already own, one garment per photo. The stylist reads each one and tags its category, type, colour and style. Got a tag wrong? Fix it by hand.",
-    icon: "M14 30 l10 -6 v-6 a6 6 0 1 1 6 -6 M24 24 l-16 10 h48 l-16 -10",
-  },
-  {
-    id: "the-hunt",
-    n: "II",
-    title: "Name the occasion.",
-    body: "Brunch, a gig, an interview. Tell it your budget for the whole outfit and your size. Send a moodboard screenshot if words won't do.",
-    icon: "M10 44 h44 M14 44 v-24 h36 v24 M20 20 v-8 h24 v8 M26 30 h12",
-  },
-  {
-    id: "the-hunt-2",
-    n: "III",
-    title: "We hunt secondhand.",
-    body: "It searches a live Shopify catalog for secondhand pieces, keeps only listings with a real store link, skips known size mismatches and stays inside your budget.",
-    icon: "M26 26 m-14 0 a14 14 0 1 0 28 0 a14 14 0 1 0 -28 0 M36 36 l14 14",
-  },
-  {
-    id: "the-fitting",
-    n: "IV",
-    title: "Get dressed.",
-    body: "Outfits mix what you own, which is free, with finds to buy, each with a printed receipt. Say ♥ or ✗ and it learns what you like.",
-    icon: "M16 14 h32 v40 h-32z M22 24 h20 M22 32 h20 M22 40 h12",
-  },
+  ["Your closet", "upload", "up to ten photos, tagged for you", "M14 30 l10 -6 v-6 a6 6 0 1 1 6 -6 M24 24 l-16 10 h48 l-16 -10"],
+  ["Your style", "learned", "a profile built from your closet and chats", "M12 16 h40 v32 h-40z M20 28 a5 5 0 1 0 10 0 a5 5 0 1 0 -10 0 M36 26 h10 M36 34 h10 M18 42 h14"],
+  ["Secondhand search", "live", "real listings with real shop links", "M26 26 m-14 0 a14 14 0 1 0 28 0 a14 14 0 1 0 -28 0 M36 36 l14 14"],
+  ["Full outfits", "in budget", "one total for the whole look", "M16 12 h32 v42 l-5 -4 l-5 4 l-6 -4 l-6 4 l-5 -4 l-5 4z M22 22 h20 M22 30 h20 M22 38 h12"],
+  ["Feedback", "♥ or ✗", "it remembers what you like", "M32 50 C10 34 14 16 26 16 c4 0 6 3 6 6 c0 -3 2 -6 6 -6 c12 0 16 18 -6 34z"],
+  ["Agent progress", "live", "watch every step it takes while it works", "M12 20 l4 4 l8 -8 M30 20 h22 M12 34 l4 4 l8 -8 M30 34 h22 M12 48 l4 4 l8 -8 M30 48 h22"],
 ];
 
 const MAKERS = ["Esha Gohil", "Farah Song", "Hailey Gamer", "Mansi Rank"];
 
-const BUBBLES = [
-  { who: "you", text: "something y2k for brunch, under $50 · size S" },
-  { who: "ticker", text: "Searching for secondhand pieces…" },
-  { who: "stylist", text: "Paired your low-rise jeans with a $24.49 baby tee from Ragstock. Change from your fifty: $25.51." },
-];
-
-function StudioStamp({ className = "" }: { className?: string }) {
+function StudioStamp({ className = "", big = false }: { className?: string; big?: boolean }) {
   const navigate = useNavigate();
   return (
-    <button type="button" onClick={() => navigate("/studio")} className={`stamp stamp-solid text-xs ${className}`}>
-      Enter the Studio
+    <button
+      type="button"
+      onClick={() => navigate("/studio")}
+      className={`stamp stamp-solid ${big ? "" : "text-xs"} ${className}`}
+      style={big ? { fontSize: "1.2rem", padding: "1rem 2.2rem" } : undefined}
+    >
+      Enter the Studio{big ? " →" : ""}
     </button>
   );
 }
@@ -210,202 +177,120 @@ export default function Landing() {
           <h1 className="mt-3 text-center font-display text-[clamp(2.6rem,9.2vw,6.75rem)] font-black leading-[0.9] tracking-tight sm:mt-4">
             <span className="font-normal italic">The</span> Panache Gazette
           </h1>
+          <p className="mx-auto mt-3 max-w-3xl text-center font-serif text-[1.2rem] leading-snug">
+            A digital closet that saves your clothes, finds secondhand pieces in your style, and builds outfits for you automatically.
+          </p>
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <StudioStamp big />
+            <span className="font-serif text-sm italic text-ink-soft">Start here · No login · No checkout · Real shops</span>
+          </div>
           <div className="rule-double mt-4" />
 
-          <nav className="mt-3 flex flex-wrap items-center justify-between gap-3 pb-3">
-            <ul className="flex flex-wrap gap-x-5 gap-y-1">
-              {NAV.map(([label, href], i) => (
-                <li key={href}>
-                  <a href={href} className={`label text-[0.66rem] hover:text-oxblood ${i === 0 ? "text-oxblood" : ""}`}>
-                    {label}
-                  </a>
-                </li>
-              ))}
-            </ul>
-            <div className="flex items-center gap-4">
-              <span className="hidden font-serif text-sm italic text-ink-soft md:inline">No login · No checkout · Real shops</span>
-              <StudioStamp />
-            </div>
-          </nav>
           <div className="h-px bg-ink" />
         </header>
 
         {/* front page fills the rest of the first screen; columns stack until the desktop width */}
-        <section className="grid min-h-0 flex-1 content-start gap-0 px-4 sm:px-8 md:grid-cols-2 lg:px-12 xl:grid-cols-[minmax(16rem,1fr)_minmax(20rem,1.45fr)_minmax(16rem,1fr)]">
-          <article className="order-2 border-ink py-5 md:border-r md:pr-6 xl:order-1 xl:border-r xl:py-6 xl:pr-8">
-            <p className="label text-oxblood">Style desk</p>
-            <h2 className="mt-2 font-display text-2xl font-bold leading-tight">Your closet already has half the outfit.</h2>
-            <p className="label mt-1 text-[0.58rem] text-ink-soft">by our wardrobe correspondent</p>
-            <p className="mt-3 font-serif text-[1.02rem] leading-relaxed first-letter:float-left first-letter:mr-2 first-letter:font-display first-letter:text-6xl first-letter:font-black first-letter:leading-[0.8] first-letter:text-oxblood">
-              Every morning the same jeans get passed over for something you don't own yet. House of Panache starts from the other end. It looks at what's already hanging in your closet and finds only the missing piece, secondhand, from a real shop.
-            </p>
-            <p className="mt-3 font-serif text-[1.02rem] italic leading-relaxed text-ink-soft">"You don't need a new wardrobe. You need the one thing that makes the old one work."</p>
-            <div className="mt-5 border-2 border-double border-ink p-3">
-              <p className="label text-center">Opening hours</p>
-              <ul className="mt-2 space-y-1 font-mono text-xs">
-                <li className="flex">
-                  <span>Always</span>
-                  <span className="dotted-leader" />
-                  <span>open</span>
-                </li>
-                <li className="flex">
-                  <span>Login</span>
-                  <span className="dotted-leader" />
-                  <span>none</span>
-                </li>
-                <li className="flex">
-                  <span>Closet</span>
-                  <span className="dotted-leader" />
-                  <span>10 pieces</span>
-                </li>
-              </ul>
+        <section className="flex-1 px-4 sm:px-8 lg:px-12">
+          {/* row one: how to use it first, as four steps across the page */}
+          <div className="border-b-2 border-ink py-6">
+            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+              <div>
+                <h2 className="font-display text-[clamp(2rem,3.2vw,2.8rem)] font-black leading-[0.95]">How to use it</h2>
+                <span className="mt-2 block h-1.5 w-14 bg-oxblood" aria-hidden />
+                <p className="mt-3 font-display text-lg italic leading-snug">Four steps. We never buy for you: every find links to the real shop.</p>
+              </div>
+              <Storefront className="hidden h-28 w-56 shrink-0 lg:block" />
+              <div className="flex flex-col items-start gap-1 sm:items-end">
+                <StudioStamp big />
+                <span className="font-serif text-sm italic text-ink-soft">Got it? Press the button to start.</span>
+              </div>
             </div>
-          </article>
-
-          <article className="order-1 flex flex-col border-ink py-5 md:col-span-2 md:border-b xl:order-2 xl:col-span-1 xl:border-b-0 xl:border-r xl:px-8 xl:py-6">
-            <p className="label text-oxblood">On the front page</p>
-            <h2 className="mt-2 font-display text-[clamp(2.4rem,5vw,3.75rem)] font-black leading-[0.95]">Re-dressed, not re-bought.</h2>
-            <p className="mt-2 font-display text-xl italic">Your wardrobe, re-styled with secondhand finds.</p>
-            <p className="mt-3 max-w-lg font-serif text-[1.02rem] leading-relaxed text-ink-soft">
-              Tell the stylist where you're going and what you'll spend. It pairs the pieces you own with secondhand listings that fit your style, your size and your budget, then hands you the receipt.
-            </p>
-            <Storefront className="mx-auto mt-4 h-[clamp(150px,26vh,280px)] w-full max-w-xl" />
-            <a href="#the-closet" className="label mt-2 inline-block text-[0.62rem] text-oxblood hover:underline">
-              Continued on page 2 →
-            </a>
-          </article>
-
-          <article className="order-3 py-5 md:pl-6 xl:py-6 xl:pl-8">
-            <p className="label text-oxblood">Today's forecast</p>
-            <h2 className="mt-2 font-display text-2xl font-bold leading-tight">Trends, chalked at noon</h2>
-            <ul className="mt-4 space-y-3">
-              {FORECAST.map(([what, odds, note]) => (
-                <li key={what}>
-                  <div className="flex font-display text-lg font-bold">
-                    <span>{what}</span>
-                    <span className="dotted-leader" />
-                    <span className="font-mono text-sm font-normal text-oxblood">{odds}</span>
+            <ol className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {HOW.map(([title, body], i) => (
+                <li key={title} className="border border-ink bg-receipt/70 p-4">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-oxblood font-display text-xl font-bold text-paper">{i + 1}</span>
+                    <p className="font-display text-xl font-bold leading-tight">{title}</p>
                   </div>
-                  <p className="font-serif text-sm italic text-ink-soft">{note}</p>
+                  <p className="mt-2 font-serif text-[0.95rem] leading-snug text-ink-soft">{body}</p>
                 </li>
               ))}
-            </ul>
-            <div className="mt-6 flex items-center gap-3">
-              <svg viewBox="0 0 40 40" className="h-10 w-10 shrink-0" fill="none" stroke="#1b1712" strokeWidth="1.5" aria-hidden>
-                <circle cx="20" cy="20" r="7" />
-                {Array.from({ length: 8 }, (_, i) => (
-                  <path key={i} d="M20 4 v6" transform={`rotate(${i * 45} 20 20)`} />
+            </ol>
+          </div>
+
+          {/* row two: what it is, why, what you can do */}
+          <div className="grid md:grid-cols-3">
+            <article className="flex flex-col border-ink py-6 md:border-r md:pr-7">
+              <h2 className="font-display text-[clamp(2rem,3.2vw,2.8rem)] font-black leading-[0.95]">What it is</h2>
+              <span className="mt-2 block h-1.5 w-14 bg-oxblood" aria-hidden />
+              <p className="mt-3 font-display text-lg italic leading-snug">A closet that styles itself.</p>
+              <p className="mt-2 font-serif text-[0.98rem] leading-relaxed text-ink-soft">
+                House of Panache keeps your clothes in one place. It reads your closet, learns your style, searches secondhand shops for pieces that match, and puts full outfits together for you.
+              </p>
+              <RackBand className="mt-4 min-h-[7rem] w-full flex-1 border border-ink" />
+            </article>
+
+            <article className="flex flex-col border-ink py-6 md:border-r md:px-7">
+              <h2 className="font-display text-[clamp(2rem,3.2vw,2.8rem)] font-black leading-[0.95]">Why</h2>
+              <span className="mt-2 block h-1.5 w-14 bg-oxblood" aria-hidden />
+              <p className="mt-3 font-display text-lg italic leading-snug">Re-dressed, not re-bought.</p>
+              <p className="mt-2 font-serif text-[0.98rem] leading-relaxed text-ink-soft">
+                Most of the outfit is already in your closet. You only buy the missing piece, secondhand, inside your budget.
+              </p>
+              <div className="mt-4 flex flex-1 items-end gap-3">
+                {[
+                  [SPECIMEN_ART.jeans, "yours · free"],
+                  [SPECIMEN_ART.sneakers, "yours · free"],
+                  [SPECIMEN_ART.babyTee, "buy · $24.49"],
+                ].map(([src, cap], i) => (
+                  <figure key={i} className="flex-1 bg-receipt p-1.5 shadow">
+                    <img src={src} alt="" className="aspect-[4/5] w-full object-cover" />
+                    <figcaption className={`mt-1 text-center font-mono text-[0.68rem] ${i === 2 ? "font-bold text-oxblood" : ""}`}>{cap}</figcaption>
+                  </figure>
                 ))}
-              </svg>
-              <p className="font-serif text-sm italic">Good weather for a thrift run.</p>
-            </div>
-            <div className="mt-6 border border-ink p-3 text-center">
-              <p className="label text-oxblood">Avviso</p>
-              <p className="mt-1 font-display text-lg font-bold leading-snug">We never buy for you.</p>
-              <p className="font-serif text-sm italic text-ink-soft">Every find links to the real shop.</p>
-            </div>
-          </article>
+              </div>
+            </article>
+
+            <article className="flex flex-col py-6 md:pl-7">
+              <h2 className="font-display text-[clamp(2rem,3.2vw,2.8rem)] font-black leading-[0.95]">What you can do</h2>
+              <span className="mt-2 block h-1.5 w-14 bg-oxblood" aria-hidden />
+              <p className="mt-3 font-display text-lg italic leading-snug">Inside the Studio.</p>
+              <ul className="mt-3 flex flex-1 flex-col justify-between gap-2">
+                {FORECAST.map(([what, odds, note, icon]) => (
+                  <li key={what} className="flex items-start gap-3">
+                    <svg viewBox="0 0 64 64" className="mt-0.5 h-8 w-8 shrink-0" fill="none" stroke="#8b2420" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d={icon} />
+                    </svg>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex font-display text-[1.05rem] font-bold leading-tight">
+                        <span>{what}</span>
+                        <span className="dotted-leader" />
+                        <span className="font-mono text-sm font-normal text-oxblood">{odds}</span>
+                      </div>
+                      <p className="font-serif text-sm italic leading-snug text-ink-soft">{note}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          </div>
         </section>
         </div>
 
-        {/* how it works */}
-        <section className="border-t-2 border-ink px-4 py-12 sm:px-8 lg:px-12">
-          <div className="flex items-center gap-4">
-            <span className="h-px flex-1 bg-ink" />
-            <h2 className="font-deco text-3xl sm:text-5xl">How it Works</h2>
-            <span className="h-px flex-1 bg-ink" />
-          </div>
-          <p className="mt-2 text-center font-serif italic text-ink-soft">Four columns, one stylist, zero checkout.</p>
-          <div className="mt-8 grid gap-8 sm:grid-cols-2 lg:grid-cols-4 lg:gap-0">
-            {STEPS.map((s, i) => (
-              <motion.article
-                id={s.id}
-                key={s.id}
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: "-60px" }}
-                transition={{ delay: i * 0.1 }}
-                className={`scroll-mt-6 ${i > 0 ? "lg:border-l lg:border-ink" : ""} lg:px-6`}
-              >
-                <div className="flex items-baseline justify-between">
-                  <span className="font-display text-5xl font-black text-oxblood">{s.n}</span>
-                  <svg viewBox="0 0 64 64" className="h-12 w-12" fill="none" stroke="#1b1712" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d={s.icon} />
-                  </svg>
-                </div>
-                <h3 className="mt-3 font-display text-2xl font-bold">{s.title}</h3>
-                <p className="mt-2 font-serif leading-relaxed text-ink-soft">{s.body}</p>
-              </motion.article>
-            ))}
-          </div>
-        </section>
-
         <div className="mx-4 h-px bg-ink sm:mx-8 lg:mx-12" />
-        <Eras />
-
         {/* specimen */}
         <section className="border-t-2 border-ink">
           <div className="px-4 pt-12 text-center sm:px-8 lg:px-12">
-            <p className="label text-oxblood">Exhibit A</p>
-            <h2 className="mt-2 font-display text-4xl font-black sm:text-5xl">A morning in the fitting room</h2>
-            <p className="mx-auto mt-2 max-w-xl font-serif italic text-ink-soft">
-              The same Studio answer, opened on the table: what you already own, the one piece worth buying, and the slip that proves the price.
+            <h2 className="font-display text-4xl font-black sm:text-5xl">An example</h2>
+            <span className="mx-auto mt-3 block h-1.5 w-14 bg-oxblood" aria-hidden />
+            <p className="mx-auto mt-3 max-w-2xl font-serif text-[1.05rem] text-ink-soft">
+              You ask for a Y2K brunch look, size S, under $50. Two pieces come from your own closet, so they are free. The stylist buys only one piece, and the receipt shows the total.
             </p>
-          </div>
-          <div className="relative mt-8 h-[300px] overflow-hidden sm:h-[340px]">
-            <RackBand className="absolute inset-0 h-full w-full" />
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4">
-              {BUBBLES.map((b, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 14 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ delay: 0.3 + i * 0.9 }}
-                  className={
-                    b.who === "you"
-                      ? "max-w-sm self-center bg-ink px-4 py-2.5 font-mono text-sm text-paper shadow-lg sm:translate-x-16"
-                      : b.who === "ticker"
-                        ? "cursor-blink bg-paper/90 px-3 py-1.5 font-mono text-xs shadow"
-                        : "max-w-sm bg-receipt px-4 py-3 font-serif text-[1.02rem] shadow-xl sm:-translate-x-16"
-                  }
-                >
-                  {b.who === "stylist" && <span className="label mb-1 block text-[0.58rem] text-oxblood">The stylist</span>}
-                  {b.text}
-                </motion.div>
-              ))}
-            </div>
           </div>
           <div className="bg-paper-deep/60 px-4 py-10 sm:px-8 lg:px-12">
             <div className="mx-auto max-w-6xl">
               <StudioSpecimen />
             </div>
-          </div>
-        </section>
-
-        {/* fine print */}
-        <section id="the-fine-print" className="scroll-mt-6 border-t-2 border-ink px-4 py-12 sm:px-8 lg:px-12">
-          <div className="grid gap-8 lg:grid-cols-[1fr_2fr]">
-            <div>
-              <p className="label text-oxblood">The fine print</p>
-              <h2 className="mt-2 font-display text-4xl font-black leading-tight">Promises, set in small type.</h2>
-              <StudioStamp className="mt-6" />
-            </div>
-            <ul className="grid gap-px bg-ink sm:grid-cols-2">
-              {[
-                ["We never buy anything.", "We only link out to the store. Checkout is between you and the shop."],
-                ["Prices are copied, never typed.", "Every price and link on a card comes straight from the catalog, not from the AI."],
-                ["Style, fit and price. Never your body.", "The stylist talks about clothes, not the person in them."],
-                ["One click to forget you.", "Burn the file in the Studio and every photo, preference and note is deleted."],
-                ["Secondhand first.", "Searches favour pre-loved listings with real merchant links."],
-                ["Your budget is the whole look.", "One number covers everything you'd buy for an outfit. Your own pieces are free."],
-              ].map(([t, b]) => (
-                <li key={t} className="bg-paper p-5">
-                  <p className="font-display text-lg font-bold">{t}</p>
-                  <p className="mt-1 font-serif text-ink-soft">{b}</p>
-                </li>
-              ))}
-            </ul>
           </div>
         </section>
 

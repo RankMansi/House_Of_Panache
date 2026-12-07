@@ -72,7 +72,7 @@ export default function MyCard({ userId, name, record, prefs, onPrefs, onBurned 
   return (
     <div className="flex h-full flex-col">
       <header className="border-b-2 border-ink pb-2">
-        <p className="label text-[0.6rem] text-oxblood">Panel III</p>
+        <p className="label text-[0.6rem] text-oxblood">Panel III · your style profile</p>
         <h2 className="font-display text-2xl font-black">My Card</h2>
       </header>
 
@@ -119,11 +119,11 @@ export default function MyCard({ userId, name, record, prefs, onPrefs, onBurned 
         <section>
           <p className="label mb-2 text-[0.6rem] text-oxblood">Measurements</p>
           <Measurements prefs={prefs} onChange={onPrefs} />
-          <p className="mt-2 font-serif text-sm italic text-ink-soft">Sent with every message. Empty a box to clear it.</p>
+          <p className="mt-2 font-serif text-sm italic text-ink-soft">Sent with every message. These are the same two boxes as under the chat. Empty a box to clear it.</p>
         </section>
 
         <section>
-          <p className="label mb-2 text-[0.6rem] text-oxblood">The ledger</p>
+          <p className="label mb-2 text-[0.6rem] text-oxblood">The ledger · your likes and dislikes</p>
           {feedback.length ? (
             <ul className="divide-y divide-ink/20 border-y border-ink/40">
               {feedback.map((f) => (
@@ -146,7 +146,7 @@ export default function MyCard({ userId, name, record, prefs, onPrefs, onBurned 
         </section>
 
         <section className="border-2 border-oxblood p-3">
-          <p className="label text-[0.6rem] text-oxblood">Burn the file</p>
+          <p className="label text-[0.6rem] text-oxblood">Burn the file · delete my data</p>
           <p className="mt-1 font-serif text-sm">Deletes your closet, photos, preferences, portrait and ledger from the server. This can't be undone.</p>
           <label className="mt-2 block">
             <span className="font-mono text-[0.62rem]">Type DELETE to confirm</span>

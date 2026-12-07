@@ -32,29 +32,6 @@ const SPECIMEN: Outfit = {
   budget_max: 50,
 };
 
-const NOTES = [
-  {
-    n: "01",
-    title: "You set the brief.",
-    body: "Where you’re going, your size, and one number for the whole look. This morning: Y2K brunch, size S, fifty dollars.",
-  },
-  {
-    n: "02",
-    title: "The closet is read first.",
-    body: "Up to ten photographs. The jeans and sneakers are already yours, so they are marked free and never touch the budget.",
-  },
-  {
-    n: "03",
-    title: "Only the gap is hunted.",
-    body: "A live secondhand search, held to your size. The price and the shop are copied from the catalog. The stylist does not invent either.",
-  },
-  {
-    n: "04",
-    title: "The slip is the answer.",
-    body: "One receipt for everything you would buy. Change from fifty: $25.51. Checkout stays between you and the shop.",
-  },
-];
-
 const settle = {
   hidden: { opacity: 0, y: 18 },
   show: { opacity: 1, y: 0 },
@@ -69,7 +46,7 @@ export default function StudioSpecimen() {
     <article className="sheet relative overflow-hidden">
       <header className="grid gap-6 border-b border-ink px-5 py-6 sm:px-8 sm:py-8 lg:grid-cols-[1.4fr_0.8fr] lg:items-end">
         <div>
-          <p className="label text-oxblood">Look book · a worked example</p>
+          <p className="label text-oxblood" style={{ fontSize: "1.15rem" }}>Look book · a worked example</p>
           <h3 className="mt-2 font-display text-[clamp(2.4rem,5vw,4.25rem)] font-black italic leading-[0.92]">
             The jeans were already perfect.
           </h3>
@@ -152,35 +129,9 @@ export default function StudioSpecimen() {
         </div>
 
         <aside className="bg-paper-deep/50 px-5 py-8 sm:px-8">
-          <p className="label text-oxblood">How the Studio got here</p>
-          <ol className="relative mt-5 space-y-5">
-            <motion.span
-              className="absolute bottom-2 left-[0.55rem] top-2 w-px origin-top bg-oxblood/70"
-              initial={{ scaleY: 0 }}
-              whileInView={{ scaleY: 1 }}
-              viewport={{ once: true, margin: "-40px" }}
-              transition={{ duration: 1.1, ease: "easeInOut" }}
-              aria-hidden
-            />
-            {NOTES.map((note, i) => (
-              <motion.li
-                key={note.n}
-                className="relative pl-8"
-                initial={{ opacity: 0, x: 8 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true, margin: "-30px" }}
-                transition={{ duration: 0.45, delay: 0.15 + i * 0.08 }}
-              >
-                <span className="absolute left-0 top-0.5 flex h-[1.15rem] w-[1.15rem] items-center justify-center bg-paper font-mono text-[0.62rem] text-oxblood ring-1 ring-oxblood">
-                  {note.n}
-                </span>
-                <p className="font-display text-lg font-bold leading-tight">{note.title}</p>
-                <p className="mt-1 font-serif leading-relaxed text-ink-soft">{note.body}</p>
-              </motion.li>
-            ))}
-          </ol>
-
-          <div className="mt-8 flex flex-row items-end justify-center gap-4 border-t border-dashed border-ink/40 pt-6 sm:justify-start">
+          <p className="label text-oxblood">The receipt</p>
+          <p className="mt-2 font-serif leading-relaxed text-ink-soft">One buy, $24.49. Your jeans and sneakers cost nothing. Change from fifty: $25.51.</p>
+          <div className="mt-6 flex flex-row items-end justify-center gap-4 sm:justify-start">
             <Receipt outfit={SPECIMEN} number={1} />
             <BudgetGlass total={SPECIMEN.total_price} budget={SPECIMEN.budget_max} />
           </div>
