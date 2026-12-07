@@ -61,3 +61,6 @@ tests/
 - [x] HTTP API for the frontend (`docs/API.md`)
 - [x] frontend: landing page + Studio in `frontend/` (`cd frontend && npm install && npm run dev`)
 - [ ] real backup dataset
+
+Made by Agentic Divas: 
+Farah Song | Mansi Rank | Esha Gohil | Hailey Gamer
