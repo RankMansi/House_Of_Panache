@@ -24,13 +24,13 @@ const STOPS: { target: string | null; title: string; body: string }[] = [
   },
   {
     target: '[data-tour="budget-size"]',
-    title: "Set your budget and size",
-    body: "Two boxes under the search bar. Budget is the most you want to spend on the whole outfit. Size is your size, for example M. If you did not say them in your message, fill them in here and the stylist uses them for every search. Empty a box to clear it.",
+    title: "Set your budget, size and section",
+    body: "Three boxes under the search bar. Budget is the most you want to spend on the whole outfit. Size is your size, for example M. Shop for picks womenswear, menswear or all. If you did not say them in your message, fill them in here and the stylist uses them for every search. Empty a box to clear it.",
   },
   {
     target: '[aria-label="My card"]',
     title: "Right: your style profile",
-    body: "The stylist learns your style from your closet and chats. Your budget and size live here, and so does everything you mark ♥ or ✗.",
+    body: "The stylist learns your style from your closet and chats. Your budget, size and section live here, and so does everything you mark ♥ or ✗.",
   },
 ];
 

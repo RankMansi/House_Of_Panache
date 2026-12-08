@@ -116,9 +116,25 @@ def _should_ask_budget(ctx):
     return not any(NO_BUDGET.search(_clean(t)) for t in texts)
 
 
+# the user (or the model's query) already names a section: "mens jacket", "women's boots"
+SAYS_SECTION = re.compile(r"\b(?:(?:wo)?men'?s?|menswear|womenswear|ladies|unisex)\b", re.I)
+
+
+def _with_section(query, ctx):
+    """Add the "Shop for" choice from the form ("mens" / "womens") to the search words.
+    What the user types wins: if the message or the query already names a section, or
+    the form says all, the query is left alone."""
+    section = (ctx.get("preferences") or {}).get("shop_for")
+    if section not in ("womens", "mens"):
+        return query
+    if SAYS_SECTION.search(f"{query} {ctx.get('shopping_request') or ''}"):
+        return query
+    return f"{section} {query}".strip()
+
+
 def search_products(args, ctx, _search=None):
     search = _search or shopify_search
-    query = args.get("query", "")
+    query = _with_section(args.get("query", ""), ctx)
     # user_budget covers one whole outfit. budget caps the price of each listing in this search
     user_budget = ctx["state"].get("budget_max")
     budget, budget_note = user_budget, None

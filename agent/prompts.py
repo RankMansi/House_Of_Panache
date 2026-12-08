@@ -48,6 +48,9 @@ Rules:
   outfit's total from recommend_outfits. Never make up a budget: only pass budget_max if the
   user gave one in the chat or the form.
 - Do not write links or URLs in your answer. The app shows each listing's real link on its card.
+- If preferences has shop_for ("mens" or "womens"), the user is shopping that section. The code
+  adds it to searches, so don't repeat it in the query. If the user's message names a different
+  section, follow the message.
 - You never buy anything. You only link out to the store.
 - Talk about style, fit, and price. Never comment on the user's body.
 """

@@ -5,6 +5,8 @@ import { swatch } from "../lib/format";
 export interface Prefs {
   budget: string;
   size: string;
+  /** which section to shop: "" is all, like the "for women / for men" tabs on a shop site */
+  shopFor: "" | "womens" | "mens";
 }
 
 export function budgetError(budget: string): string | null {
@@ -35,6 +37,19 @@ export function Measurements({ prefs, onChange, compact = false }: { prefs: Pref
       <label className={compact ? "w-28" : ""}>
         <span className="label text-[0.58rem]">Size</span>
         <input className="field" value={prefs.size} onChange={(e) => onChange({ ...prefs, size: e.target.value })} placeholder="S, M · 8" maxLength={30} />
+      </label>
+      <label className={compact ? "w-40" : "col-span-2"}>
+        <span className="label text-[0.58rem]">Shop for</span>
+        <select
+          className="field cursor-pointer"
+          value={prefs.shopFor}
+          onChange={(e) => onChange({ ...prefs, shopFor: e.target.value as Prefs["shopFor"] })}
+          aria-label="Shop for"
+        >
+          <option value="">All</option>
+          <option value="womens">Womenswear</option>
+          <option value="mens">Menswear</option>
+        </select>
       </label>
       {err && <p className={`font-mono text-[0.65rem] text-oxblood ${compact ? "" : "col-span-2"}`}>{err}</p>}
     </div>
@@ -119,7 +134,7 @@ export default function MyCard({ userId, name, record, prefs, onPrefs, onBurned 
         <section>
           <p className="label mb-2 text-[0.6rem] text-oxblood">Measurements</p>
           <Measurements prefs={prefs} onChange={onPrefs} />
-          <p className="mt-2 font-serif text-sm italic text-ink-soft">Sent with every message. These are the same two boxes as under the chat. Empty a box to clear it.</p>
+          <p className="mt-2 font-serif text-sm italic text-ink-soft">Sent with every message. These are the same boxes as under the chat. Empty a box to clear it.</p>
         </section>
 
         <section>

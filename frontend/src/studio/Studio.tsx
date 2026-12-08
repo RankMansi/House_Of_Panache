@@ -35,12 +35,29 @@ function historyFrom(thread: Message[]): HistoryTurn[] {
   return turns.slice(-20);
 }
 
+const SHOP_FOR_KEY = "panache-shop-for";
+function savedShopFor(): Prefs["shopFor"] {
+  try {
+    const v = localStorage.getItem(SHOP_FOR_KEY);
+    return v === "womens" || v === "mens" ? v : "";
+  } catch {
+    return "";
+  }
+}
+
 export default function Studio() {
   const [user, setUser] = useState(getUser);
   const [record, setRecord] = useState<UserRecord | null>(null);
   const [closet, setCloset] = useState<ClosetItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [prefs, setPrefs] = useState<Prefs>({ budget: "", size: "" });
+  const [prefs, setPrefs] = useState<Prefs>(() => ({ budget: "", size: "", shopFor: savedShopFor() }));
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHOP_FOR_KEY, prefs.shopFor);
+    } catch {
+      // storage can be blocked; the choice then lasts for this visit only
+    }
+  }, [prefs.shopFor]);
   const [thread, setThread] = useState<Message[]>(() => (user ? loadThread(user.id) : []));
   const [busy, setBusy] = useState(false);
   const [liveLines, setLiveLines] = useState<TickerLine[]>([]);
@@ -92,10 +109,12 @@ export default function Studio() {
         setRecord(r);
         setCloset(r.closet);
         if (fillPrefs) {
-          setPrefs({
+          setPrefs((p) => ({
+            ...p,
             budget: r.preferences?.budget_max != null ? String(r.preferences.budget_max) : "",
             size: r.preferences?.size || "",
-          });
+            shopFor: r.preferences?.shop_for === "womens" || r.preferences?.shop_for === "mens" ? r.preferences.shop_for : p.shopFor,
+          }));
         }
       } catch (e) {
         setComposerError((e as Error).message);
@@ -174,6 +193,7 @@ export default function Studio() {
       message,
       budget_max: budget.trim() ? Number(budget) : null,
       size: prefs.size.trim() ? prefs.size.trim() : null,
+      shop_for: prefs.shopFor || null,
       history: historyFrom(thread),
       images: usable.map((a, i) => ({ id: `photo${i + 1}`, data: a.dataUrl })),
     };
@@ -253,7 +273,7 @@ export default function Studio() {
     setRecord(null);
     setCloset([]);
     setThread([]);
-    setPrefs({ budget: "", size: "" });
+    setPrefs({ budget: "", size: "", shopFor: "" });
   }
 
   if (!user) return <MembershipCard onAdmit={setUser} />;

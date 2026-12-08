@@ -25,7 +25,7 @@ export type Intent = "closet" | "moodboard";
 
 const STARTERS = [
   "Find me a 70s suede jacket under $60",
-  "What goes with my light-wash jeans for a first date?",
+  "A mens vintage denim jacket under $70",
   "Something y2k for brunch, under $50",
   "A full outfit for a winter wedding, budget $120",
 ];

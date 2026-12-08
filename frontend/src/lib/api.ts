@@ -80,7 +80,7 @@ export interface FeedbackEntry {
 
 export interface UserRecord {
   style_profile: StyleProfile | null;
-  preferences: { budget_max?: number | null; size?: string | null };
+  preferences: { budget_max?: number | null; size?: string | null; shop_for?: string | null };
   feedback: FeedbackEntry[];
   closet: ClosetItem[];
 }
@@ -95,6 +95,8 @@ export interface ChatRequest {
   message: string;
   budget_max: number | null;
   size: string | null;
+  /** "womens", "mens" or null for all. Saved with the other preferences and added to searches. */
+  shop_for?: string | null;
   history: HistoryTurn[];
   images: { id: string; data: string }[];
 }

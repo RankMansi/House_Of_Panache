@@ -61,7 +61,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     history:     earlier chat messages in OpenAI format (role/content), optional
     uploads:     {image_id: base64 string} for photos uploaded with this message
     on_progress: callback(event dict) so the frontend can show what's happening
-    preferences: {"budget_max": 50, "size": "S"} from the form next to the chat, optional
+    preferences: {"budget_max": 50, "size": "S", "shop_for": "mens"} from the form next to the chat, optional
     Returns a dict with the reply text, outfit cards, and a trace of tool calls.
     """
     tools = tools or TOOLS

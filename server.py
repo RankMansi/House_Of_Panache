@@ -50,6 +50,7 @@ class ChatRequest(BaseModel):
     message: str
     budget_max: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)  # 0, inf, nan: 422
     size: Optional[str] = None
+    shop_for: Optional[str] = None   # "womens", "mens", or empty for all
     history: List[Dict] = Field(default_factory=list)   # earlier turns: [{"role": "user", "content": "..."}]
     images: List[Image] = Field(default_factory=list)   # moodboard screenshot or closet photos
 
@@ -64,6 +65,14 @@ class ChatRequest(BaseModel):
     def _clean_size(cls, value):
         # "  " is an emptied box, same as "": it clears the saved size
         return value.strip() if isinstance(value, str) else value
+
+
+    @field_validator("shop_for", mode="before")
+    @classmethod
+    def _clean_shop_for(cls, value):
+        # anything other than the two sections means "all", which clears the saved one
+        value = value.strip().lower() if isinstance(value, str) else None
+        return value if value in ("womens", "mens") else None
 
 
 class FeedbackRequest(BaseModel):
@@ -156,7 +165,7 @@ def _prefs(req):
     """Form values for this message. A field left out keeps what's saved; a field sent
     empty (null or "") clears it."""
     prefs = {}
-    for name in ("budget_max", "size"):
+    for name in ("budget_max", "size", "shop_for"):
         if name in req.model_fields_set:
             value = getattr(req, name)
             prefs[name] = None if value == "" else value
