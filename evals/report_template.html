@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>House of Panache · eval report</title>
+<style>
+  :root {
+    --bg: #f6f3ee; --panel: #fffdf9; --ink: #1f1c19; --muted: #6f675e; --line: #e4ddd2;
+    --pass: #2f7a52; --pass-bg: #e3f1e8; --fail: #b23a2b; --fail-bg: #f8e2dd; --na: #cfc7bb;
+    --accent: #7a4b2f;
+    --s1: #b23a2b; --s2: #d0703f; --s3: #d9a93e; --s4: #7fa66a; --s5: #2f7a52;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 40px 28px 80px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 34px;
+       letter-spacing: .01em; margin: 0 0 4px; }
+  h2 { font-family: Georgia, serif; font-weight: 400; font-size: 22px; margin: 44px 0 14px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .sub code { background: #ece6dc; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 26px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .tile .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .tile .v { font-family: Georgia, serif; font-size: 32px; margin-top: 4px; }
+  .tile .v small { font-size: 16px; color: var(--muted); }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); margin-top: 10px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--pass); }
+
+  .rates { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .rates .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+  .rates h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  .rate { display: grid; grid-template-columns: 170px 1fr 56px; align-items: center; gap: 10px; padding: 3px 0; font-size: 13px; }
+  .rate .bar { margin: 0; }
+  .rate .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .matrix-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+  table.matrix { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .matrix th, .matrix td { border-bottom: 1px solid var(--line); padding: 0; text-align: center; }
+  .matrix thead th { vertical-align: bottom; padding: 10px 0 8px; font-weight: 500; color: var(--muted); }
+  .matrix thead th.rot > span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap;
+                                font-size: 11.5px; display: inline-block; }
+  .matrix thead th.group-j { border-left: 2px solid var(--line); }
+  .matrix td.case { text-align: left; padding: 10px 14px; white-space: nowrap; cursor: pointer; }
+  .matrix td.case:hover { color: var(--accent); text-decoration: underline; }
+  .matrix td.case .badge { margin-right: 8px; }
+  .matrix td.cell { width: 30px; height: 38px; }
+  .matrix td.jcell { width: 40px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .matrix td.jfirst { border-left: 2px solid var(--line); }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+  .dot.p { background: var(--pass); } .dot.f { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
+  .dot.na { width: 6px; height: 6px; background: var(--na); }
+  .score { font-style: normal; text-align: center; display: inline-block; min-width: 26px; padding: 3px 0; border-radius: 5px; color: #fff; }
+  .legend { display: flex; gap: 18px; color: var(--muted); font-size: 12px; margin: 10px 2px 0; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .05em;
+           padding: 2px 8px; border-radius: 99px; }
+  .badge.pass { background: var(--pass-bg); color: var(--pass); }
+  .badge.fail { background: var(--fail-bg); color: var(--fail); }
+
+  .filters { display: flex; gap: 8px; margin: 0 0 14px; }
+  .filters button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 14px;
+                    border-radius: 99px; cursor: pointer; font: inherit; font-size: 13px; }
+  .filters button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+  .case-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 18px; overflow: hidden; }
+  .case-card > header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; cursor: pointer; }
+  .case-card > header h4 { margin: 0; font-size: 15px; font-weight: 600; }
+  .case-card > header .meta { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 14px; align-items: center; }
+  .case-card > header .chev { transition: transform .15s; color: var(--muted); }
+  .case-card.open > header .chev { transform: rotate(90deg); }
+  .case-body { display: none; border-top: 1px solid var(--line); padding: 20px; }
+  .case-card.open .case-body { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 18px 0 8px; }
+  .label:first-child { margin-top: 0; }
+
+  .chat { display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 88%; padding: 9px 13px; border-radius: 14px; white-space: pre-wrap; }
+  .msg.user { align-self: flex-end; background: var(--ink); color: var(--bg); border-bottom-right-radius: 4px; }
+  .msg.assistant { align-self: flex-start; background: #efe9df; border-bottom-left-radius: 4px; }
+  .msg.past { opacity: .6; }
+  .msg.reply { background: #fff; border: 1px solid var(--line); max-width: 100%; white-space: normal; }
+  .msg.reply h5 { margin: 10px 0 2px; font-size: 13.5px; } .msg.reply p { margin: 4px 0; }
+  .msg.reply ul { margin: 2px 0 6px; padding-left: 18px; }
+  .form-chip { align-self: flex-end; font-size: 12px; color: var(--muted); }
+
+  .outfits { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .outfit { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fff; }
+  .outfit .t { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .outfit .t .tot { font-variant-numeric: tabular-nums; }
+  .outfit .t .tot.over { color: var(--fail); }
+  .outfit .why { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+  .item { display: flex; gap: 9px; align-items: center; padding: 5px 0; font-size: 12.5px; border-top: 1px dashed var(--line); }
+  .item img, .item .ph { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; flex: none; background: #efe9df; }
+  .item .ph { display: grid; place-items: center; font-size: 10px; color: var(--muted); }
+  .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+                -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .item .price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .item.own .ph { background: #e8efe6; color: var(--pass); }
+  .warn { font-size: 11px; color: var(--fail); font-weight: 600; }
+
+  .trace { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; }
+  .trace .step { padding: 2px 8px; border-radius: 5px; background: #efe9df; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
+  .trace .step.err { background: var(--fail-bg); color: var(--fail); }
+  .trace .arr { color: var(--na); }
+
+  .checks { display: flex; flex-direction: column; gap: 2px; }
+  .chk { display: grid; grid-template-columns: 16px 160px 1fr; gap: 8px; align-items: start; font-size: 12.5px; padding: 3px 0; }
+  .chk .dot { margin-top: 4px; }
+  .chk .d { color: var(--muted); word-break: break-word; }
+  .chk.f .d { color: var(--fail); }
+
+  .judge { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fff; }
+  .judge .top { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px; }
+  .judge .pips { margin-left: auto; display: flex; gap: 3px; }
+  .judge .pips i { width: 14px; height: 6px; border-radius: 2px; background: var(--line); }
+  .judge p { margin: 6px 0 0; font-size: 12.5px; color: #4a443d; }
+  .empty { color: var(--muted); font-size: 12.5px; font-style: italic; }
+  .crash { background: var(--fail-bg); color: var(--fail); padding: 8px 12px; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 12px; }
+
+  @media (max-width: 860px) {
+    .tiles { grid-template-columns: 1fr 1fr; } .rates { grid-template-columns: 1fr; }
+    .case-card.open .case-body { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>House of Panache · eval report</h1>
+  <div class="sub" id="settings"></div>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Pass rates</h2>
+  <div class="rates" id="rates"></div>
+
+  <h2>Every case at a glance</h2>
+  <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
+  <div class="legend">
+    <span><i class="dot p"></i> check passed</span><span><i class="dot f"></i> check failed</span>
+    <span><i class="dot na"></i> doesn't apply</span>
+    <span>judge score:
+      <i class="score" style="background:var(--s1);min-width:18px">1</i><i class="score" style="background:var(--s2);min-width:18px">2</i><i class="score" style="background:var(--s3);min-width:18px">3</i><i class="score" style="background:var(--s4);min-width:18px">4</i><i class="score" style="background:var(--s5);min-width:18px">5</i>
+      (4+ passes)</span>
+    <span>click a case to jump to it</span>
+  </div>
+
+  <h2>Cases</h2>
+  <div class="filters" id="filters"></div>
+  <div id="cases"></div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (p, t) => t ? Math.round(100 * p / t) : 0;
+const money = n => n == null ? "" : "$" + Number(n).toFixed(2);
+const scoreColor = s => s == null ? "var(--na)" : `var(--s${s})`;
+const pretty = s => s.replace(/_/g, " ");
+// the agent writes markdown: render the little it uses, after escaping
+function md(text) {
+  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*]+?)\*(?!\*)/g, "$1<i>$2</i>");
+  let html = "", list = false;
+  for (const line of String(text || "").split("\n")) {
+    const h = line.match(/^#{1,6}\s+(.*)/), li = line.match(/^\s*[-*]\s+(.*)/);
+    if (!li && list) { html += "</ul>"; list = false; }
+    if (h) html += `<h5>${inline(h[1])}</h5>`;
+    else if (li) { if (!list) { html += "<ul>"; list = true; } html += `<li>${inline(li[1])}</li>`; }
+    else if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+const runKey = r => `${r.case}-${r.run}`;
+
+const S = DATA.summary, runs = DATA.runs, inputs = DATA.inputs || {};
+const checkNames = Object.keys(S.checks).sort();
+const judgeNames = ["request_fit", "outfit_coherence", "personalization", "reply_faithfulness", "reply_quality"]
+  .filter(n => S.judges[n]).concat(Object.keys(S.judges).filter(n => !["request_fit","outfit_coherence","personalization","reply_faithfulness","reply_quality"].includes(n)));
+
+// header
+const st = DATA.settings || {};
+document.getElementById("settings").innerHTML =
+  [`run <code>${esc(DATA.generated || "")}</code>`, `agent model <code>${esc(st.model || "default")}</code>`,
+   `judge model <code>${esc(st.judge_model || st.model || "default")}</code>`,
+   st.fake ? "<code>scripted model</code>" : "", st.offline ? "<code>catalog offline</code>" : "",
+   st.repeat > 1 ? `${st.repeat} runs per case` : ""].filter(Boolean).join(" · ");
+
+// tiles
+const chkP = checkNames.reduce((a, n) => a + S.checks[n].passed, 0), chkT = checkNames.reduce((a, n) => a + S.checks[n].total, 0);
+const allJ = runs.flatMap(r => r.judgments), scored = allJ.filter(j => j.score != null);
+const meanJ = scored.length ? (scored.reduce((a, j) => a + j.score, 0) / scored.length).toFixed(2) : "–";
+const jP = allJ.filter(j => j.passed).length;
+const tile = (k, v, sub, frac) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}${sub ? ` <small>${sub}</small>` : ""}</div>${frac != null ? `<div class="bar"><i style="width:${frac}%"></i></div>` : ""}</div>`;
+document.getElementById("tiles").innerHTML =
+  tile("Cases fully passing", S.cases_passed, `/ ${S.cases}`, pct(S.cases_passed, S.cases)) +
+  tile("Deterministic checks", pct(chkP, chkT) + "%", `${chkP}/${chkT}`, pct(chkP, chkT)) +
+  tile("Judge verdicts passing", allJ.length ? pct(jP, allJ.length) + "%" : "–", allJ.length ? `${jP}/${allJ.length}` : "not run", allJ.length ? pct(jP, allJ.length) : null) +
+  tile("Mean judge score", meanJ, scored.length ? "/ 5" : "", scored.length ? meanJ / 5 * 100 : null);
+
+// pass rate bars
+const rateRow = (name, p, t, right) => `<div class="rate"><span>${esc(pretty(name))}</span>
+  <div class="bar"><i style="width:${pct(p, t)}%;background:${p === t ? "var(--pass)" : p / t >= .5 ? "var(--s3)" : "var(--fail)"}"></i></div>
+  <span class="n">${right}</span></div>`;
+document.getElementById("rates").innerHTML =
+  `<div class="panel"><h3>Deterministic checks</h3>${checkNames.map(n => rateRow(n, S.checks[n].passed, S.checks[n].total, `${S.checks[n].passed}/${S.checks[n].total}`)).join("")}</div>` +
+  `<div class="panel"><h3>LLM judges · mean score</h3>${judgeNames.length ? judgeNames.map(n => {
+     const j = S.judges[n]; return rateRow(n, j.passed, j.total, j.mean_score != null ? j.mean_score.toFixed(1) : "–"); }).join("")
+     : '<div class="empty">Judges were not run for this report.</div>'}</div>`;
+
+// matrix
+let m = `<thead><tr><th style="text-align:left;padding-left:14px">case</th>` +
+  checkNames.map(n => `<th class="rot" title="${esc(n)}"><span>${esc(pretty(n))}</span></th>`).join("") +
+  judgeNames.map((n, i) => `<th class="rot ${i === 0 ? "group-j" : ""}" title="judge: ${esc(n)}"><span>${esc(pretty(n))}</span></th>`).join("") +
+  `</tr></thead><tbody>`;
+for (const r of runs) {
+  const byC = Object.fromEntries(r.checks.map(c => [c.name, c])), byJ = Object.fromEntries(r.judgments.map(j => [j.name, j]));
+  m += `<tr><td class="case" data-go="${esc(runKey(r))}"><span class="badge ${r.passed ? "pass" : "fail"}">${r.passed ? "PASS" : "FAIL"}</span>${esc(r.case)}${st.repeat > 1 ? ` <span class="sub">#${r.run + 1}</span>` : ""}</td>` +
+    checkNames.map(n => { const c = byC[n];
+      return `<td class="cell" title="${esc(n)}${c ? ": " + esc(c.detail) : ": doesn't apply"}"><i class="dot ${!c ? "na" : c.passed ? "p" : "f"}"></i></td>`; }).join("") +
+    judgeNames.map((n, i) => { const j = byJ[n];
+      return `<td class="cell jcell ${i === 0 ? "jfirst" : ""}" title="${esc(n)}${j ? ": " + esc(j.reason) : ": doesn't apply"}">${j ? `<span class="score" style="background:${scoreColor(j.score)}">${j.score ?? "?"}</span>` : `<i class="dot na"></i>`}</td>`; }).join("") +
+    `</tr>`;
+}
+document.getElementById("matrix").innerHTML = m + "</tbody>";
+
+// case cards
+function itemRow(l) {
+  const img = l.image_url ? `<img loading="lazy" src="${esc(l.image_url)}" alt="">` : `<div class="ph">no img</div>`;
+  const ph = l.source === "fallback_dataset" ? ` <span class="warn">placeholder</span>` : "";
+  return `<div class="item">${img}<span class="name" title="${esc(l.title)}">${esc(l.title)}${ph}</span><span class="price">${money(l.price)}</span></div>`;
+}
+function ownRow(c) {
+  return `<div class="item own"><div class="ph">closet</div><span class="name">${esc(c.description || c.type || c.item_id)}</span><span class="price sub">owned</span></div>`;
+}
+function caseCard(r) {
+  const inp = inputs[r.case] || {}, res = r.result || {};
+  const failed = r.checks.filter(c => !c.passed);
+  const meanS = r.judgments.filter(j => j.score != null);
+  const chat = [
+    ...(inp.history || []).map(h => `<div class="msg ${h.role === "user" ? "user" : "assistant"} past">${esc(h.content)}</div>`),
+    inp.preferences && Object.keys(inp.preferences).length ? `<div class="form-chip">form: ${esc(Object.entries(inp.preferences).map(([k, v]) => `${k} = ${v}`).join(", "))}</div>` : "",
+    `<div class="msg user">${esc(inp.message || "")}</div>`,
+    `<div class="msg assistant reply">${res.reply ? md(res.reply) : "(no reply)"}</div>`,
+  ].join("");
+  const outfits = (res.outfits || []).map(o => {
+    const over = o.budget_max != null && o.total_price > o.budget_max + 0.01;
+    return `<div class="outfit"><div class="t"><span>${esc(o.title)}</span><span class="tot ${over ? "over" : ""}">${money(o.total_price)}${o.budget_max != null ? ` <span class="sub">/ ${money(o.budget_max)}</span>` : ""}</span></div>
+      ${o.why ? `<div class="why">${esc(o.why)}</div>` : ""}
+      ${(o.listings || []).map(itemRow).join("")}${(o.closet_items || []).map(ownRow).join("")}</div>`;
+  }).join("");
+  const trace = (res.trace || []).map(t => `<span class="step ${t.ok ? "" : "err"}" title="${esc(JSON.stringify(t.args))}">${esc(t.tool)}</span>`).join(`<span class="arr">→</span>`);
+  const checks = [...failed, ...r.checks.filter(c => c.passed)].map(c =>
+    `<div class="chk ${c.passed ? "" : "f"}"><i class="dot ${c.passed ? "p" : "f"}"></i><span>${esc(pretty(c.name))}</span><span class="d">${esc(c.detail)}</span></div>`).join("");
+  const judges = r.judgments.map(j => `<div class="judge"><div class="top"><span class="score" style="background:${scoreColor(j.score)}">${j.score ?? "?"}</span>${esc(pretty(j.name))}
+      <span class="pips">${[1,2,3,4,5].map(i => `<i style="${j.score >= i ? `background:${scoreColor(j.score)}` : ""}"></i>`).join("")}</span></div>
+      <p>${esc(j.reason)}</p></div>`).join("");
+  return `<div class="case-card" id="case-${esc(runKey(r))}" data-pass="${r.passed}">
+    <header><span class="chev">▸</span><span class="badge ${r.passed ? "pass" : "fail"}">${r.passed ? "PASS" : "FAIL"}</span><h4>${esc(r.case)}${st.repeat > 1 ? ` · run ${r.run + 1}` : ""}</h4>
+      <span class="meta">${failed.length ? `<span style="color:var(--fail)">${failed.length} check${failed.length > 1 ? "s" : ""} failed</span>` : `<span>${r.checks.length} checks passed</span>`}
+      ${meanS.length ? `<span>judges avg ${(meanS.reduce((a, j) => a + j.score, 0) / meanS.length).toFixed(1)}</span>` : ""}<span>${r.seconds}s</span></span></header>
+    <div class="case-body">
+      <div>
+        ${r.error ? `<div class="crash">crashed: ${esc(r.error)}</div>` : ""}
+        <div class="label">Conversation</div><div class="chat">${chat}</div>
+        <div class="label">Outfit cards shown (${(res.outfits || []).length})</div>
+        ${outfits ? `<div class="outfits">${outfits}</div>` : `<div class="empty">No outfit cards in this answer.</div>`}
+        <div class="label">Tool calls</div><div class="trace">${trace || '<span class="empty">none</span>'}</div>
+      </div>
+      <div>
+        <div class="label">Deterministic checks</div><div class="checks">${checks}</div>
+        <div class="label">LLM judges</div>${judges || '<div class="empty">No judges ran for this case.</div>'}
+      </div>
+    </div></div>`;
+}
+const casesEl = document.getElementById("cases");
+casesEl.innerHTML = runs.map(caseCard).join("");
+casesEl.addEventListener("click", e => {
+  const h = e.target.closest(".case-card > header"); if (h) h.parentElement.classList.toggle("open");
+});
+document.getElementById("matrix").addEventListener("click", e => {
+  const td = e.target.closest("[data-go]"); if (!td) return;
+  const card = document.getElementById("case-" + td.dataset.go);
+  card.classList.add("open"); card.style.display = ""; card.scrollIntoView({behavior: "smooth", block: "start"});
+});
+// open the first failing case so there's something to look at right away
+(casesEl.querySelector('[data-pass="false"]') || casesEl.firstElementChild)?.classList.add("open");
+
+// filters
+const fEl = document.getElementById("filters");
+const fails = runs.filter(r => !r.passed).length;
+fEl.innerHTML = [["all", `All (${runs.length})`], ["fail", `Failing (${fails})`], ["pass", `Passing (${runs.length - fails})`]]
+  .map(([k, t], i) => `<button data-f="${k}" class="${i ? "" : "on"}">${t}</button>`).join("");
+fEl.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  fEl.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  casesEl.querySelectorAll(".case-card").forEach(c => {
+    c.style.display = b.dataset.f === "all" || (b.dataset.f === "fail") === (c.dataset.pass === "false") ? "" : "none";
+  });
+});
+</script>
+</body>
+</html>

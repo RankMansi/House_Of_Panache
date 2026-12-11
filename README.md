@@ -23,6 +23,21 @@ uvicorn server:app --reload --port 8000                  # API for the frontend,
 pytest                                                    # tests, no network or key needed
 ```
 
+## Evals
+
+```bash
+python -m evals.run_evals                     # real model + live catalog, checks + LLM judges
+python -m evals.run_evals --no-judge          # deterministic checks only
+python -m evals.run_evals --case single_white_tee --repeat 3
+python -m evals.run_evals --offline           # catalog down, tests the backup data path
+```
+
+Cases are in `evals/cases.json`. Deterministic checks (`evals/checks.py`) cover budget, tool
+order and limits, prices and links in the reply, exclusions, feedback and the budget question.
+LLM judges (`evals/judges.py`) score request fit, outfit coherence, personalization, faithfulness
+and reply quality from 1 to 5 (4+ passes). Set `OPENAI_JUDGE_MODEL` to grade with a stronger
+model than the agent. Reports go to `evals/results/` (not committed).
+
 ## How it's laid out
 
 ```

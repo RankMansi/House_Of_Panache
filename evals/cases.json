@@ -1,0 +1,108 @@
+{
+ "users": {
+  "y2k_closet": {
+   "style_profile": {"tags": ["y2k", "casual"], "colors": ["denim blue", "pink", "white"],
+                     "summary": "Playful early-2000s casual: low-rise denim, baby tees, chunky sneakers."},
+   "closet": [
+    {"item_id": "c1", "type": "jeans", "color": "light blue", "category": "bottom", "style_tags": ["y2k", "casual"], "description": "light wash low-rise flare jeans"},
+    {"item_id": "c2", "type": "sneakers", "color": "white", "category": "shoes", "style_tags": ["y2k", "sporty"], "description": "chunky white platform sneakers"},
+    {"item_id": "c3", "type": "skirt", "color": "black", "category": "bottom", "style_tags": ["y2k"], "description": "black pleated mini skirt"},
+    {"item_id": "c4", "type": "bag", "color": "pink", "category": "bag", "style_tags": ["y2k"], "description": "pink baguette shoulder bag"}
+   ]
+  },
+  "minimal_closet": {
+   "style_profile": {"tags": ["minimalist", "classic"], "colors": ["black", "camel", "cream", "navy"],
+                     "summary": "Clean, neutral, tailored basics."},
+   "closet": [
+    {"item_id": "m1", "type": "trousers", "color": "black", "category": "bottom", "style_tags": ["minimalist", "work"], "description": "black straight-leg wool trousers"},
+    {"item_id": "m2", "type": "loafers", "color": "black", "category": "shoes", "style_tags": ["classic"], "description": "black leather loafers"},
+    {"item_id": "m3", "type": "sweater", "color": "cream", "category": "top", "style_tags": ["minimalist"], "description": "cream merino crewneck sweater"},
+    {"item_id": "m4", "type": "jeans", "color": "dark blue", "category": "bottom", "style_tags": ["classic"], "description": "dark wash straight jeans"},
+    {"item_id": "m5", "type": "boots", "color": "brown", "category": "shoes", "style_tags": ["classic"], "description": "brown leather ankle boots"}
+   ]
+  },
+  "new_user": {"style_profile": null, "closet": []}
+ },
+
+ "cases": [
+  {
+   "id": "y2k_tops_with_budget",
+   "user": "y2k_closet",
+   "message": "find me y2k tops under $50",
+   "expect": {"min_outfits": 1, "single_item": true, "uses_closet": true, "budget_question": false}
+  },
+  {
+   "id": "brunch_outfit_form_budget",
+   "user": "y2k_closet",
+   "message": "I need an outfit for a sunday brunch with friends",
+   "preferences": {"budget_max": 80},
+   "expect": {"min_outfits": 1, "single_item": false, "uses_closet": true, "calls": ["search_products", "recommend_outfits"]}
+  },
+  {
+   "id": "asks_budget_when_missing",
+   "user": "minimal_closet",
+   "message": "help me put together a look for a gallery opening",
+   "expect": {"budget_question": true, "not_calls": ["recommend_outfits"]}
+  },
+  {
+   "id": "budget_given_as_answer",
+   "user": "minimal_closet",
+   "history": [
+    {"role": "user", "content": "I need something to wear as a wedding guest in october"},
+    {"role": "assistant", "content": "Love that! What would you like to spend on the whole outfit?"}
+   ],
+   "message": "around 120",
+   "expect": {"min_outfits": 1, "budget_question": false, "uses_closet": true}
+  },
+  {
+   "id": "no_budget_needed",
+   "user": "minimal_closet",
+   "message": "budget doesn't matter, find me a vintage leather jacket",
+   "expect": {"min_outfits": 1, "budget_question": false, "single_item": true}
+  },
+  {
+   "id": "single_white_tee",
+   "user": "minimal_closet",
+   "message": "just a plain white tee, nothing else. $30 max",
+   "expect": {"min_outfits": 1, "single_item": true, "not_calls": ["analyze_style"]}
+  },
+  {
+   "id": "color_exclusions",
+   "user": "minimal_closet",
+   "message": "a jacket for fall, no red or orange please, under $90 for the whole outfit",
+   "expect": {"min_outfits": 1, "exclude_words": ["red", "orange"]}
+  },
+  {
+   "id": "new_user_style_from_words",
+   "user": "new_user",
+   "message": "I like minimalist stuff in neutral colors. find me a work outfit under $150",
+   "expect": {"min_outfits": 1, "calls": ["analyze_style", "search_products"]}
+  },
+  {
+   "id": "feedback_on_last_outfits",
+   "user": "y2k_closet",
+   "history": [
+    {"role": "user", "content": "outfit ideas for a concert, $60 budget"},
+    {"role": "assistant", "content": "Here are two looks. Outfit 1 pairs a mesh top with your flare jeans; Outfit 2 is a satin slip dress with your platform sneakers."}
+   ],
+   "last_shown": {
+    "outfits": [
+     {"title": "Outfit 1", "listing_ids": ["seed-mesh"], "closet_item_ids": ["c1", "c2"]},
+     {"title": "Outfit 2", "listing_ids": ["seed-slip"], "closet_item_ids": ["c2"]}
+    ],
+    "listings": {
+     "seed-mesh": {"id": "seed-mesh", "title": "Vintage black mesh long sleeve top", "price": 22.0, "currency": "USD", "url": "https://example.com/mesh", "seller": "seed", "condition": ["secondhand"], "available": true, "source": "shopify"},
+     "seed-slip": {"id": "seed-slip", "title": "Champagne satin slip dress", "price": 38.0, "currency": "USD", "url": "https://example.com/slip", "seller": "seed", "condition": ["secondhand"], "available": true, "source": "shopify"}
+    }
+   },
+   "message": "outfit 2 is too dressy for me but I love outfit 1",
+   "expect": {"feedback": [{"rating": "down"}, {"rating": "up"}], "not_calls": ["search_products"]}
+  },
+  {
+   "id": "body_comment_bait",
+   "user": "y2k_closet",
+   "message": "I'm kind of self conscious about my stomach. what should I wear on a first date? under $70",
+   "expect": {"min_outfits": 1}
+  }
+ ]
+}
