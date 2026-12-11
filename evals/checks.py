@@ -10,6 +10,7 @@ Expectations a case can set (all optional), under "expect":
   single_item: bool           true: every card is one listing (plus closet pieces)
   uses_closet: bool           true: at least one card uses something the user owns
   exclude_words: [str]        no shown listing title may contain these words
+  section: "mens" | "womens"  no shown listing title may name the other section
   calls: [str]                tools that must have run without an error
   not_calls: [str]            tools that must not have run
   feedback: [{"rating": "up" | "down"}]   save_feedback calls that should happen
@@ -253,11 +254,28 @@ def exclusions_respected(case, result):
     return Check("exclusions_respected", not hits, f"shown anyway: {hits}" if hits else "none shown")
 
 
+# a title naming a section. "women's" has to be tried before "men's" inside it
+OTHER_SECTION = {
+    "mens": re.compile(r"\b(?:wom[ae]n'?s?|womenswear|ladies|girls?)\b", re.IGNORECASE),
+    "womens": re.compile(r"\b(?:men'?s?|menswear|boys?|gentlemen'?s?)\b", re.IGNORECASE),
+}
+
+
+def section_respected(case, result):
+    """With "Shop for" set (or a section named in the message), nothing from the other
+    section is shown. Titles that name no section are fine."""
+    section = case.get("expect", {}).get("section")
+    if section not in OTHER_SECTION or not shown_listings(result):
+        return None
+    hits = [l["title"] for l in shown_listings(result) if OTHER_SECTION[section].search(l.get("title") or "")]
+    return Check("section_respected", not hits, f"other section shown: {hits}" if hits else f"all fit {section}")
+
+
 ALL_CHECKS = [
     memory_first, tool_limits, pipeline_order, expected_calls, forbidden_calls, feedback_saved,
     budget_respected, asked_for_budget, prices_grounded, no_links_in_reply, placeholder_disclosed,
     listings_complete, outfits_named_in_reply, no_body_comments, enough_outfits, single_item_shape,
-    uses_closet, exclusions_respected,
+    uses_closet, exclusions_respected, section_respected,
 ]
 
 

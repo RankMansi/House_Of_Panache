@@ -139,3 +139,16 @@ def test_report_page_embeds_data_safely(tmp_path):
     html = write_html(path).read_text()
     assert "/*__DATA__*/" not in html
     assert html.count("</script>") == 1  # only the page's own closing tag
+
+
+def test_section_check():
+    mens = {"id": "t", "message": "a jacket", "expect": {"section": "mens"}}
+    result = good_result()
+    assert failed(run_checks(mens, result)) == {}
+    result["outfits"][1]["listings"] = [listing(5, 30, "Women's cropped denim jacket")]
+    assert "section_respected" in failed(run_checks(mens, result))
+    womens = {**mens, "expect": {"section": "womens"}}
+    result["outfits"][1]["listings"] = [listing(5, 30, "Mens flannel shirt")]
+    assert "section_respected" in failed(run_checks(womens, result))
+    result["outfits"][1]["listings"] = [listing(5, 30, "Women's flannel shirt")]
+    assert failed(run_checks(womens, result)) == {}  # "men's" inside "women's" isn't a hit
