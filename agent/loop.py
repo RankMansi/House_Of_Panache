@@ -10,7 +10,7 @@ from .llm import LLMReply, ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
 from .tools.memory import mentioned_outfits
-from .tools.search import asks_budget, conversation_budget
+from .tools.search import asks_budget, conversation_budget, only_feedback
 
 MAX_TOOL_CALLS = 10
 # only one result of these can count (each replaces the last), so a second call in
@@ -114,22 +114,17 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         _trace("[end]   counterfeit request -> refused by code, no search")
         reply = LLMReply(content=COUNTERFEIT_REPLY)
 
-    nudged = False
+    nudged = set()  # each reminder is sent at most once per request
     while not refused:
         reply = llm.complete(messages, TOOL_SCHEMAS)
         lap += 1
         if not reply.tool_calls:
-            # the model often answers "glad you love outfit 1!" without saving it. send it back
-            # once to save the reactions to outfits the message names
-            unsaved = _unsaved_reactions(ctx)
-            if unsaved and not nudged and calls_made < max_tool_calls:
-                nudged = True
-                _trace(f"[lap {lap}] code  -> no feedback saved for {unsaved}, asking the model to save it")
+            reminder = None if calls_made >= max_tool_calls else _reminder(ctx, used, nudged)
+            if reminder:
+                _trace(f"[lap {lap}] code  -> model stopped early, sending it back ({reminder[0]})")
+                nudged.add(reminder[0])
                 messages.append({"role": "assistant", "content": reply.content or ""})
-                messages.append({"role": "system", "content": (
-                    f"The user's message reacts to {', '.join(unsaved)} from your last answer, but no "
-                    "feedback was saved. Call save_feedback once for each of them that they liked or "
-                    "disliked, with outfit_title, the matching rating and a short note. Then answer.")})
+                messages.append({"role": "system", "content": reminder[1]})
                 continue
             _trace("[end]   model replied with no tool call -> loop ends")
             break
@@ -259,6 +254,29 @@ def _closet_gap_notice(ctx, state, reply):
     pieces = " or ".join(_PIECES[p] for p in missing)
     return (f"Heads up: your closet doesn't have {pieces} saved yet, so these looks need one. "
             "Add it to your closet, or give me a small budget and I'll find one secondhand.")
+
+
+def _reminder(ctx, used, nudged):
+    """The model sometimes stops one step short. Returns (kind, message) to send it back, or None."""
+    # "glad you love outfit 1!" without saving it
+    unsaved = _unsaved_reactions(ctx)
+    if unsaved and "feedback" not in nudged:
+        return "feedback", (
+            f"The user's message reacts to {', '.join(unsaved)} from your last answer, but no "
+            "feedback was saved. Call save_feedback once for each of them that they liked or "
+            "disliked, with outfit_title, the matching rating and a short note. Then answer.")
+    # found listings, then wrote them up as text without building outfits: the user gets no
+    # cards, no links and no totals. the most common failure in the evals
+    state = ctx["state"]
+    if (state["listings"] and not state["outfits"] and not used.get("recommend_outfits")
+            and "outfits" not in nudged and not only_feedback(ctx)
+            and not CLOSET_ONLY.search(ctx["shopping_request"] or "")):
+        return "outfits", (
+            "You found listings but haven't built the outfits, so the user would see no cards, links "
+            "or totals. Call rank_products if you haven't yet, then recommend_outfits (single_item "
+            "true and extras [] if the user wants just one item). Then answer, using the outfit "
+            "titles recommend_outfits returns.")
+    return None
 
 
 def _unsaved_reactions(ctx):

@@ -589,7 +589,7 @@ def test_catalog_product_is_flattened():
 
 def test_made_up_links_are_removed_from_the_reply():
     tools = tools_with_search(lambda q, **kw: [listing(1, 20)])
-    script = [[("search_products", {"query": "tops"})],
+    script = [[("search_products", {"query": "tops"})], [("recommend_outfits", {"extras": []})],
               "Try [this top](https://example.com/999) or [the real one](https://example.com/1). See https://fake.shop/x"]
     result = run_agent("tops", "u1", FakeLLM(script), tools=tools)
     assert "example.com/999" not in result["reply"] and "fake.shop" not in result["reply"]
@@ -612,7 +612,8 @@ def test_reply_that_already_mentions_the_catalog_is_left_alone():
     def broken(q, **kw):
         raise CatalogError("down")
 
-    script = [[("search_products", {"query": "top"})], "The live catalog is down, here's sample data."]
+    script = [[("search_products", {"query": "top"})], [("recommend_outfits", {"extras": []})],
+              "The live catalog is down, here's sample data."]
     result = run_agent("a top under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
     assert result["reply"] == "The live catalog is down, here's sample data."
 
@@ -904,3 +905,20 @@ def test_no_closet_notice_for_ordinary_shopping():
                        tools=tools_with_search(lambda q, **kw: []))
     assert "Heads up" not in result["reply"]
 
+
+def test_a_reply_that_skips_building_outfits_is_sent_back_once():
+    script = [[("search_products", {"query": "hoodie"})], [("rank_products", {})],
+              "Here are some hoodies: Bench grey hoodie $18 ...",
+              [("recommend_outfits", {"single_item": True, "extras": []})], "Outfit 1 is the Bench hoodie."]
+    result = run_agent("a grey hoodie under $45", "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: [listing(1, 18)]))
+    assert len(result["outfits"]) == 1 and result["reply"] == "Outfit 1 is the Bench hoodie."
+
+
+def test_no_outfit_reminder_without_listings_or_after_recommend_ran():
+    calls = []
+    llm = FakeLLM([[("search_products", {"query": "x"})], "Nothing found, sorry."])
+    original = llm.complete
+    llm.complete = lambda messages, tools: calls.append(1) or original(messages, tools)
+    run_agent("a top under $45", "u1", llm, tools=tools_with_search(lambda q, **kw: []))
+    assert len(calls) == 2  # no listings: no reminder, no extra model call
