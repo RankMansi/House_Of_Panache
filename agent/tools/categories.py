@@ -75,7 +75,16 @@ def not_worn(tokens):
     return False
 
 
+# a matching set ("Shirt Shorts Set", "2 piece outfit", "co-ord") is a top and a bottom in one:
+# filing it under either fills a slot with two pieces. jewelry sets are still accessories
+_SET = re.compile(r"\b(?:sets?|co-?ords?|tracksuits?|(?:two|2|three|3)[\s-]?(?:piece|pieces|pc|pcs))\b",
+                  re.IGNORECASE)
+_JEWELRY = re.compile(r"\b(?:jewelry|jewellery|earrings?|necklaces?|bracelets?|rings?)\b", re.IGNORECASE)
+
+
 def guess_category(text):
+    if _SET.search(text) and not _JEWELRY.search(text):
+        return None
     tokens = words(text)
     if not_worn(tokens):
         return None
@@ -96,3 +105,8 @@ def item_category(item):
     if c in CATEGORIES:
         return c
     return guess_category(item.get("type", "")) or guess_category(item.get("description", ""))
+
+
+def listing_category(listing):
+    """A listing's category: from its title, else the catalog's hint (a shoe-size option)."""
+    return guess_category(listing.get("title") or "") or listing.get("category_hint")

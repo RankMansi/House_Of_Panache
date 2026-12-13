@@ -240,7 +240,6 @@
    "expect": {
     "min_outfits": 1,
     "single_item": true,
-    "uses_closet": true,
     "budget_question": false
    }
   },

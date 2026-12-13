@@ -65,7 +65,7 @@ export default function OutfitSpread({ outfit, index, closetPhotos = {}, onFeedb
     >
       <header className="mb-4 border-b border-ink pb-3">
         <p className="label text-oxblood">
-          Outfit {index + 1} · Look book
+          {outfit.single ? `Option ${index + 1} · Single piece` : `Outfit ${index + 1} · Look book`}
         </p>
         <h3 className="font-display text-3xl italic leading-tight sm:text-4xl">{outfit.title}</h3>
         {outfit.why && <p className="mt-2 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-soft">{outfit.why}</p>}

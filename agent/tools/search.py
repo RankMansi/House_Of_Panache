@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from .categories import guess_category
+from .categories import guess_category, listing_category
 from .eligibility import requested_sizes, size_status, valid_merchant_url
 from .exclusions import matches_exclusion, request_exclusions
 from .shopify import CatalogError, shopify_search
@@ -227,6 +227,18 @@ def only_feedback(ctx):
         or ASKS_FOR_ITEMS.search(ctx.get("shopping_request") or ""))
 
 
+# "work" in a request for an outfit means the office. in a catalog search it finds workwear:
+# carpenter pants, safety boots, hi-vis shirts
+_OFFICE_OUTFIT = re.compile(r"\b(?:for|to|at)\s+work\b|\bwork\s+(?:outfits?|looks?|clothes|wardrobe|attire|style)\b",
+                            re.IGNORECASE)
+
+
+def office_query(query, ctx):
+    if not _OFFICE_OUTFIT.search(ctx.get("shopping_request") or "") or wants_single_item(ctx):
+        return query
+    return re.sub(r"\bwork\b", "office", query, flags=re.IGNORECASE)
+
+
 def search_products(args, ctx, _search=None):
     search = _search or shopify_search
     if only_feedback(ctx):
@@ -239,6 +251,7 @@ def search_products(args, ctx, _search=None):
     if guest and guest_query(query) != query:
         guest_note = f'searched "{guest_query(query)}" instead of "{query}": the user is a wedding guest'
         query = guest_query(query)
+    query = office_query(query, ctx)
     # user_budget covers one whole outfit. budget caps the price of each listing in this search
     user_budget = ctx["state"].get("budget_max")
     budget, budget_note = user_budget, None
@@ -297,10 +310,14 @@ def search_products(args, ctx, _search=None):
             continue
         if not l.get("available", True):
             continue
-        if exclusions and matches_exclusion(exclusions, l["title"], guess_category(l["title"])):
+        if exclusions and matches_exclusion(exclusions, l["title"], listing_category(l)):
             continue
         if source == "shopify" and not valid_merchant_url(l.get("url")):
             missing_link += 1
+            continue
+        # a card without a photo isn't worth showing: the user can't see what they'd buy.
+        # (placeholder backup data has none by design and is labelled as a sample)
+        if source == "shopify" and not re.match(r"https?://\S+$", str(l.get("image_url") or "").strip()):
             continue
         status = size_status(l, target_sizes, target_category)
         if status == "mismatch":

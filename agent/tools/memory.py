@@ -143,8 +143,8 @@ def _save_entry(user_id, rating, listing_ids=None, titles=None, outfit_title=Non
 
 
 def _find_outfit(title, outfits):
-    """Match "Outfit 2" or "outfit 2 for brunch" to a shown outfit: exact title first,
-    then by number."""
+    """Match "Outfit 2", "outfit 2 for brunch" or "option 2" to a shown outfit (single items
+    are titled "Option 2"): exact title first, then by number."""
     if not title:
         return None
     wanted = title.strip().lower()
@@ -153,7 +153,7 @@ def _find_outfit(title, outfits):
     if exact or not number:
         return exact
     return next((o for o in outfits
-                 if re.match(rf"outfit {number.group(0)}\b", (o.get("title") or "").lower())), None)
+                 if re.match(rf"(?:outfit|option) {number.group(0)}\b", (o.get("title") or "").lower())), None)
 
 
 # the outfits a message talks about: "outfit 2", "outfit #1", "the first one", "second look"

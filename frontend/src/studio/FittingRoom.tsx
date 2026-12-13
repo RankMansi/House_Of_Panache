@@ -30,7 +30,17 @@ const STARTERS = [
   "A full outfit for a winter wedding, budget $120",
 ];
 
-const QUICK = ["Show me more", "Something else", "More formal", "Use my jeans instead", "No budget"];
+// quick replies that fit the last answer: budget answers under a budget question, ways to
+// change the outfits under outfits, nothing under anything else (a refusal, a question)
+const BUDGET_REPLIES = ["Under $50", "Under $100", "Under $200", "No budget"];
+const OUTFIT_REPLIES = ["Show me more", "Something else", "More formal", "More casual", "Cheaper"];
+const ASKS_BUDGET = /\b(budget|spend|price range)\b[^.!?\n]*\?/i;
+
+function quickReplies(message: Message | undefined): string[] {
+  if (!message || message.role !== "assistant") return [];
+  if (ASKS_BUDGET.test(message.result.reply)) return BUDGET_REPLIES;
+  return message.result.outfits.length || message.result.listings.length ? OUTFIT_REPLIES : [];
+}
 
 function TypeLine({ text }: { text: string }) {
   const [n, setN] = useState(0);
@@ -177,7 +187,7 @@ interface Props {
 export default function FittingRoom(props: Props) {
   const { thread, busy, liveLines, text, setText, attachments, intent, prefs } = props;
   const endRef = useRef<HTMLDivElement>(null);
-  const lastIsAssistant = thread.length > 0 && thread[thread.length - 1].role === "assistant";
+  const quick = quickReplies(thread[thread.length - 1]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -246,9 +256,9 @@ export default function FittingRoom(props: Props) {
 
         {busy && <Dispatch lines={liveLines} live />}
 
-        {lastIsAssistant && !busy && (
+        {quick.length > 0 && !busy && (
           <div className="flex flex-wrap gap-2">
-            {QUICK.map((q) => (
+            {quick.map((q) => (
               <button key={q} type="button" onClick={() => props.onSend(q)} className="label border border-ink px-3 py-1.5 text-[0.6rem] hover:bg-ink hover:text-paper">
                 {q}
               </button>

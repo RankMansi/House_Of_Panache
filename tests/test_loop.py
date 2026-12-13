@@ -11,7 +11,7 @@ from run_demo import scripted_model
 
 def listing(i, price, condition=("secondhand",)):
     return {"id": f"s{i}", "title": f"y2k top {i}", "price": price, "currency": "USD",
-            "image_url": None, "url": f"https://example.com/{i}", "seller": "shop",
+            "image_url": f"https://img.example.com/{i}.jpg", "url": f"https://example.com/{i}", "seller": "shop",
             "condition": list(condition), "available": True, "source": "shopify"}
 
 
@@ -118,7 +118,7 @@ def test_size_filters_mismatches_and_discloses_unknowns(request_text, history, f
 
 
 def test_size_selection_uses_matching_variant_with_its_own_price_and_link():
-    product = {"id": "p1", "title": "Jacket", "variants": [
+    product = {"id": "p1", "title": "Jacket", "media": [{"url": "https://img.example/p1.jpg"}], "variants": [
         {"id": "wrong", "url": "https://shop.example/xl", "price": {"amount": 2500, "currency": "USD"},
          "condition": ["secondhand"], "options": [{"name": "Size", "label": "XL"}]},
         {"id": "right", "url": "https://shop.example/m", "price": {"amount": 3000, "currency": "USD"},

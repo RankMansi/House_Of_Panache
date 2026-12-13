@@ -36,6 +36,7 @@ export interface Outfit {
   listings: Listing[];
   total_price: number;
   budget_max: number | null;
+  single?: boolean; // one item on its own ("find me a fall boot"), not an outfit
 }
 
 export interface UploadError {

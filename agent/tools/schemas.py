@@ -92,8 +92,8 @@ TOOL_SCHEMAS = [
             "single_item": {
                 "type": "boolean",
                 "description": "true when the user asked for one specific item (like 'a white tee'), "
-                               "not an outfit or look. each result is then just that listing plus "
-                               "closet pieces it goes with: nothing else is bought or searched for",
+                               "not an outfit or look. each result is then just that listing on its own: "
+                               "no closet pieces, nothing else bought or searched for",
             },
         },
         ["extras"],

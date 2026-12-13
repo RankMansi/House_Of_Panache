@@ -101,7 +101,9 @@ JUDGES = [
     Judge(
         "personalization",
         "Does the answer use what the agent knows about the user: their style profile, their "
-        "closet pieces, and past feedback?",
+        "closet pieces, and past feedback? If the user asked for just one item, each card is that "
+        "item alone by design, with no closet pieces: judge whether the items fit their style and "
+        "feedback instead.",
         "5: outfits build on the user's own closet and style, and the reply says how.\n"
         "4: clearly personalized, with one missed chance (an obvious closet piece left out).\n"
         "3: some personalization, but it reads mostly generic.\n"

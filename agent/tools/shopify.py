@@ -4,6 +4,7 @@ No API key needed for search. Prices come back in minor units (2449 = $24.49).
 We fetch at request time and never save results to disk.
 """
 import os
+import re
 
 import requests
 
@@ -63,6 +64,9 @@ def shopify_search(query, budget_max=None, limit=10, image_b64=None, image_type=
             if (listing := _to_listing(product, variant))]
 
 
+SHOE_OPTION = re.compile(r"\bshoe (?:size|fit|width)\b", re.IGNORECASE)
+
+
 def _to_listing(product, variant=None):
     """Flatten one catalog variant and preserve its own price, size, and link."""
     v = variant if variant is not None else next(iter(product.get("variants") or []), None)
@@ -76,9 +80,14 @@ def _to_listing(product, variant=None):
     size = next((option["label"] for option in v.get("options") or []
                  if isinstance(option, dict) and str(option.get("name", "")).strip().lower() == "size"
                  and isinstance(option.get("label"), str) and option["label"].strip()), None)
+    option_names = " ".join(str(o.get("name", "")) for o in [*(product.get("options") or []), *(v.get("options") or [])]
+                            if isinstance(o, dict))
     return {
         "id": v.get("id") or product.get("id"),
         "title": product.get("title", ""),
+        # most shoe titles don't say what they are ("Glycerin 23", "Ghost 17"), but the size
+        # option does ("Numeric shoe size", "Shoe fit"). used only when the title says nothing
+        "category_hint": "shoes" if SHOE_OPTION.search(option_names) else None,
         "product_id": product.get("id"),
         "size": size,
         "price": price["amount"] / 100,

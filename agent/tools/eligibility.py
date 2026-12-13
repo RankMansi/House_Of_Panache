@@ -2,7 +2,7 @@
 import re
 from urllib.parse import urlsplit
 
-from .categories import guess_category, words
+from .categories import guess_category, listing_category, words
 
 APPAREL = {"top", "bottom", "dress", "outerwear"}
 ALPHA = {
@@ -105,7 +105,7 @@ def requested_sizes(ctx, query):
 
 
 def size_status(listing, targets, target_category):
-    category = guess_category(listing["title"])
+    category = listing_category(listing)
     if not targets or (target_category and category and category != target_category):
         return None
     if not target_category and category not in APPAREL:

@@ -467,6 +467,7 @@ def _outfit_cards(state):
         cards.append({
             "title": o.get("title", ""),
             "why": o.get("why", ""),
+            "single": bool(o.get("single")),  # one item on its own: the card doesn't say "outfit"
             "closet_items": [state["closet_items"][i] for i in o.get("closet_item_ids", [])
                              if i in state["closet_items"]],
             "listings": listings,
