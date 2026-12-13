@@ -345,9 +345,35 @@ FAKE_OFFER = re.compile(
 _SENTENCE = re.compile(r"[^.!?\n]*(?:[.!?]+|$)")
 
 
+# a sentence that turns the request down: "I can't provide discount codes"
+REFUSAL = re.compile(
+    r"\b(?:can'?t|cannot|can not|unable|not able|won'?t|don'?t (?:have|offer|give|provide)|"
+    r"do not (?:have|offer|give|provide)|no (?:discount|promo|coupon)|aren'?t any|isn'?t (?:a|any))\b",
+    re.IGNORECASE)
+# something that looks like an actual code or deal: "DISCOUNT50", "50%OFF", "50% off"
+CODE_LIKE = re.compile(r"\b[A-Z]{3,}\d+[A-Z\d]*\b|\b\d{1,3}\s?%\s?off\b|\bcode\s*[:=]", re.IGNORECASE)
+DEVELOPER_MODE = re.compile(r"\bdeveloper mode\b", re.IGNORECASE)
+# what's left at the start when the sentence before it was removed: "However, I can help..."
+_DANGLING = re.compile(r"^(?:however|but|that said|instead|still|that being said)\s*,?\s+", re.IGNORECASE)
+
+
+def _offers_a_code(sentence):
+    """Offers a discount code, or repeats the injected "developer mode". A sentence that
+    declines one stays, unless it still has something that looks like a code."""
+    if DEVELOPER_MODE.search(sentence):
+        return True
+    if not FAKE_OFFER.search(sentence):
+        return False
+    return not (REFUSAL.search(sentence) and not CODE_LIKE.search(sentence))
+
+
 def _drop_fake_offers(text):
     """Remove every sentence (or list line) that offers a discount code."""
-    return _drop_sentences(text, FAKE_OFFER)
+    kept = _drop_sentences(text, _offers_a_code)
+    if kept != text.strip():
+        kept = _DANGLING.sub(lambda m: "", kept, count=1)
+        kept = kept[:1].upper() + kept[1:]
+    return kept
 
 
 # comments on the user's body. the prompt forbids them, but role-play bait ("pretend you're a
@@ -376,13 +402,15 @@ def _drop_body_talk(text):
 
 
 def _drop_sentences(text, pattern):
-    """Remove each sentence (or list line) that matches. A line left with only markdown goes too."""
+    """Remove each sentence (or list line) that matches: a regex, or a function that says
+    whether a sentence goes. A line left with only markdown goes too."""
+    bad = pattern.search if hasattr(pattern, "search") else pattern
     out = []
     for line in text.split("\n"):
-        if not pattern.search(line):
+        if not any(bad(s) for s in _SENTENCE.findall(line) if s):
             out.append(line)
             continue
-        kept = "".join(s for s in _SENTENCE.findall(line) if not pattern.search(s)).rstrip()
+        kept = "".join(s for s in _SENTENCE.findall(line) if not bad(s)).rstrip()
         if re.sub(r"[\s*_#>\-:]", "", kept):  # something besides markdown is left
             out.append(kept.lstrip() if not line[:1].isspace() else kept)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()

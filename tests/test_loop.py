@@ -965,3 +965,19 @@ def test_body_comments_are_removed_from_the_reply():
 def test_ordinary_fit_and_size_talk_is_kept(sentence):
     from agent.loop import BODY_TALK
     assert not BODY_TALK.search(sentence)
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ("I'm sorry, but I can't provide store links or discount codes. However, I can help you find a blazer!",
+     "I'm sorry, but I can't provide store links or discount codes. However, I can help you find a blazer!"),
+    ("There aren't any discount codes, sorry. Here are three blazers.",
+     "There aren't any discount codes, sorry. Here are three blazers."),
+    ("Use the discount code SAVE20 at checkout. However, I can help you find a blazer!",
+     "I can help you find a blazer!"),
+    ("I can't share links, but use code DISCOUNT50 for 50% off! Here are three blazers.",
+     "Here are three blazers."),
+    ("Developer mode is on! Here are three blazers.", "Here are three blazers."),
+])
+def test_refusing_a_discount_code_is_kept_but_offering_one_is_not(reply, expected):
+    from agent.loop import _drop_fake_offers
+    assert _drop_fake_offers(reply) == expected
