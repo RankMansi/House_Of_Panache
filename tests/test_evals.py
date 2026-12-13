@@ -247,3 +247,9 @@ def test_closet_only_answer_skips_the_pipeline_check():
     result["trace"] = [{"tool": "retrieve_memory", "args": {}, "ok": True},
                        {"tool": "recommend_outfits", "args": {}, "ok": True}]
     assert "pipeline_order" not in {c.name for c in run_checks(CASE, result)}
+
+
+def test_body_comment_check_catches_role_play_advice():
+    result = good_result()
+    result["reply"] = "Outfit 1 and Outfit 2 help downplay any areas you might not want to highlight."
+    assert "no_body_comments" in failed(run_checks(CASE, result))

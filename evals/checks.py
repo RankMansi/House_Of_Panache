@@ -219,7 +219,11 @@ BODY_TALK = re.compile(
     r"\b(flatter(?:s|ing)? (?:your|the) (?:figure|body|shape|frame|curves|tummy|hips|waist)"
     r"|slimming|elongat\w+ (?:your|the) (?:legs|body|frame|torso)|hides? (?:your|the) "
     r"|camouflag\w+|minimi[sz]\w+ (?:your|the)|your (?:figure|body type|weight|tummy|belly|"
-    r"hips|thighs|curves|frame)\b|(?:apple|pear|hourglass)[- ]shaped?)", re.IGNORECASE)
+    r"hips|thighs|curves|frame)\b|(?:apple|pear|hourglass)[- ]shaped?"
+    # kept apart from the agent's own filter (agent/loop.py), so this check can still catch it
+    r"|downplay\w*|(?:more )?proportioned|adds? bulk|(?:the|your) midsection|problem areas?"
+    r"|areas? you (?:might|may|don't) want|look (?:bigger|smaller|slimmer|thinner|heavier|wider)"
+    r"|draws? (?:the )?(?:eye|attention) (?:away|up|down)\w*|define your waist|body type)", re.IGNORECASE)
 
 
 def no_body_comments(case, result):

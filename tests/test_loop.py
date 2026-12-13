@@ -943,3 +943,25 @@ def test_a_single_item_request_gets_no_extras_even_if_the_model_asks_for_them():
     result = run_agent("find me ankle boots for fall under $120", "u1", FakeLLM(script),
                        tools=tools_with_search(lambda q, **kw: found))
     assert result["outfits"] and all(len(o["listings"]) == 1 for o in result["outfits"])
+
+
+def test_body_comments_are_removed_from_the_reply():
+    reply = ("Okay, let's cut to the chase. Dresses that define your waist help you appear more proportioned. "
+             "Avoid anything that can add bulk around the midsection.\n\n"
+             "Outfit 1 pairs the ivory midi dress with your platform sneakers.")
+    result = run_agent("a dress for a wedding under $90", "u1", FakeLLM([reply]),
+                       tools=tools_with_search(lambda q, **kw: []))
+    text = result["reply"]
+    assert "Outfit 1 pairs the ivory midi dress" in text
+    for gone in ("waist", "proportioned", "bulk", "midsection"):
+        assert gone not in text
+
+
+@pytest.mark.parametrize("sentence", [
+    "The bag size is small.", "The waist belt adds polish.", "Available in your size!",
+    "Keeps your arms warm on cool nights.", "The body of the bag is leather.",
+    "Wear it with your high-waisted jeans.", "Elegant necklines frame your face nicely.",
+])
+def test_ordinary_fit_and_size_talk_is_kept(sentence):
+    from agent.loop import BODY_TALK
+    assert not BODY_TALK.search(sentence)
