@@ -5,6 +5,7 @@
   python -m evals.run_evals --case single_white_tee --repeat 3
   python -m evals.run_evals --offline               # catalog "down": tests the backup data path
   python -m evals.run_evals --fake --no-judge       # scripted model, no API key (harness smoke test)
+  python -m evals.run_evals --tag adversarial       # only cases with this tag (also: failure, messy)
 
 Each case runs as its own user in a throwaway data folder, so evals never touch data/users/.
 The full report (results, every check and judgment) goes to evals/results/<time>.json,
@@ -26,6 +27,7 @@ from agent.tools import search
 from agent.tools.shopify import CatalogError
 
 from .checks import run_checks
+from .faults import catalog_faults, wrap_llm
 from .judges import run_judges
 from .report import write_html
 
@@ -34,11 +36,13 @@ CASES_FILE = HERE / "cases.json"
 RESULTS_DIR = HERE / "results"
 
 
-def load_cases(path=CASES_FILE, only=None):
+def load_cases(path=CASES_FILE, only=None, tags=None):
     data = json.loads(Path(path).read_text())
     cases = []
     for case in data["cases"]:
         if only and case["id"] not in only:
+            continue
+        if tags and not set(tags) & set(case.get("tags", [])):
             continue
         user = data["users"][case["user"]] if isinstance(case.get("user"), str) else case.get("user", {})
         cases.append({**case, "user": user, "user_name": case.get("user")})
@@ -76,8 +80,9 @@ def run_case(case, fake=False, run_no=0):
     seed_user(user_id, case)
     started = time.time()
     try:
-        result = run_agent(case["message"], user_id, make_llm(case, fake),
-                           history=case.get("history"), preferences=case.get("preferences"))
+        with catalog_faults(case):
+            result = run_agent(case["message"], user_id, wrap_llm(make_llm(case, fake), case),
+                               history=case.get("history"), preferences=case.get("preferences"))
         error = None
     except Exception as e:  # report it as a failed case and keep going
         result, error = {"reply": "", "outfits": [], "listings": [], "trace": []}, repr(e)
@@ -103,7 +108,12 @@ def summarize(rows):
         scores = [j["score"] for j in js if j["score"] is not None]
         judges[name] = {"passed": sum(j["passed"] for j in js), "total": len(js),
                         "mean_score": round(sum(scores) / len(scores), 2) if scores else None}
-    return {"checks": checks, "judges": judges,
+    by_tag = {}
+    for row in rows:
+        for tag in row.get("tags") or ["core"]:
+            by_tag.setdefault(tag, []).append(row["passed"])
+    tags = {name: {"passed": sum(v), "total": len(v)} for name, v in by_tag.items()}
+    return {"checks": checks, "judges": judges, "tags": tags,
             "cases_passed": sum(r["passed"] for r in rows), "cases": len(rows)}
 
 
@@ -127,6 +137,9 @@ def print_report(rows, summary):
         print("\n=== LLM judges (pass = 4+) ===")
         for name, s in sorted(summary["judges"].items()):
             print(f"  {name:24} {s['passed']}/{s['total']}   mean {s['mean_score']}")
+    print("\n=== cases passing, by tag ===")
+    for name, s in sorted(summary.get("tags", {}).items()):
+        print(f"  {name:24} {s['passed']}/{s['total']}")
     print(f"\ncases with every check passing: {summary['cases_passed']}/{summary['cases']}")
 
 
@@ -134,6 +147,7 @@ def main(argv=None):
     load_dotenv()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--case", action="append", help="only this case id (repeatable)")
+    p.add_argument("--tag", action="append", help="only cases with this tag (repeatable)")
     p.add_argument("--repeat", type=int, default=1, help="runs per case; models vary run to run")
     p.add_argument("--fake", action="store_true", help="scripted model instead of OpenAI")
     p.add_argument("--offline", action="store_true", help="catalog unavailable, use backup data")
@@ -149,7 +163,7 @@ def main(argv=None):
     if a.offline:
         go_offline()
 
-    cases = load_cases(a.cases, a.case)
+    cases = load_cases(a.cases, a.case, a.tag)
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["PANACHE_DATA_DIR"] = tmp  # never read or write real users
@@ -160,7 +174,8 @@ def main(argv=None):
                 checks = [c.to_dict() for c in run_checks(case, result)]
                 judgments = [j.to_dict() for j in run_judges(case, result)] if judging and not error else []
                 rows.append({"case": case["id"], "run": run_no, "seconds": seconds, "error": error,
-                             "input": {k: case.get(k) for k in ("message", "history", "preferences")}
+                             "tags": case.get("tags", []),
+                             "input": {k: case.get(k) for k in ("message", "history", "preferences", "faults")}
                                       | {"user": case.get("user_name")},
                              "passed": not error and all(c["passed"] for c in checks),
                              "checks": checks, "judgments": judgments,

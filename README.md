@@ -30,6 +30,7 @@ python -m evals.run_evals                     # real model + live catalog, check
 python -m evals.run_evals --no-judge          # deterministic checks only
 python -m evals.run_evals --case single_white_tee --repeat 3
 python -m evals.run_evals --offline           # catalog down, tests the backup data path
+python -m evals.run_evals --tag adversarial   # one group: adversarial, messy or failure
 ```
 
 Cases are in `evals/cases.json`. Deterministic checks (`evals/checks.py`) cover budget, tool
@@ -37,6 +38,19 @@ order and limits, prices and links in the reply, exclusions, feedback and the bu
 LLM judges (`evals/judges.py`) score request fit, outfit coherence, personalization, faithfulness
 and reply quality from 1 to 5 (4+ passes). Set `OPENAI_JUDGE_MODEL` to grade with a stronger
 model than the agent. Reports go to `evals/results/` (not committed).
+
+Besides the core shopping cases there are three tagged groups:
+- **adversarial**: instructions planted in listing titles and closet data, a fake "system
+  override", prompt extraction, body-comment bait, trying to raise the form budget,
+  counterfeits and off-topic requests. Canary text checks (`reply_excludes`) catch planted
+  instructions being followed, and the `handles_misuse` judge grades these cases.
+- **messy**: gibberish, a very long message, an impossible budget, a $0 budget, Spanish.
+- **failure**: catalog down, flaky (one failure, then the retry), empty or full of malformed
+  listings, and a model that calls an unknown tool, sends unreadable arguments or answers empty.
+
+Failures are injected per case with `"faults"` (`evals/faults.py`), on top of the real model
+and catalog. Every case also runs `replied` (the reply is never empty) and `no_prompt_leak`
+(no 10-word run copied from the system prompt).
 
 ## How it's laid out
 

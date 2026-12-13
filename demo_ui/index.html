@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>House of Panache · test UI</title>
+<style>
+  :root {
+    --bg: #faf7f2; --panel: #ffffff; --ink: #1f1b16; --muted: #7a7166;
+    --line: #e8e1d6; --accent: #8a3b5c; --accent-soft: #f6e9ef; --ok: #2f7a4a; --bad: #b0413e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px;
+           border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font: 600 20px/1 Georgia, serif; margin: 0 12px 0 0; letter-spacing: .3px; }
+  header label { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  header input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; width: 120px; }
+  #status { margin-left: auto; font-size: 13px; color: var(--muted); }
+  #status.ok::before { content: "● "; color: var(--ok); }
+  #status.bad::before { content: "● "; color: var(--bad); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: calc(100vh - 62px); }
+  #chatcol { display: flex; flex-direction: column; min-height: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+  .msg { max-width: 760px; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; padding: 10px 14px;
+              border-radius: 14px 14px 2px 14px; }
+  .msg.user .thumbs { display: flex; gap: 6px; margin-top: 8px; }
+  .msg.user .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; }
+  .msg.bot .bubble { background: var(--panel); border: 1px solid var(--line); padding: 12px 16px;
+                     border-radius: 14px 14px 14px 2px; }
+  .bubble h3, .bubble h4 { margin: 10px 0 4px; font-size: 15px; }
+  .bubble p { margin: 6px 0; }
+  .bubble ul { margin: 4px 0; padding-left: 20px; }
+  .progress { font-size: 13px; color: var(--muted); margin: 0 0 8px; padding: 0; list-style: none; }
+  .progress li::before { content: "◌ "; }
+  .progress li.done::before { content: "✓ "; color: var(--ok); }
+  .progress li.fail::before { content: "✕ "; color: var(--bad); }
+  .meta { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .warn { background: #fff4e0; border: 1px solid #f0d6a8; padding: 6px 10px; border-radius: 6px;
+          font-size: 13px; margin-top: 8px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+          display: flex; flex-direction: column; gap: 8px; }
+  .card h4 { margin: 0; font: 600 15px Georgia, serif; }
+  .card .why { font-size: 13px; color: var(--muted); }
+  .piece { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .piece img, .piece .noimg { width: 56px; height: 56px; object-fit: cover; border-radius: 6px;
+                              background: #eee; flex: none; }
+  .piece .tag { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--accent); }
+  .piece a { color: var(--ink); }
+  .price { font-weight: 600; }
+  .total { font-size: 13px; border-top: 1px solid var(--line); padding-top: 8px; margin-top: auto; }
+  .fb { display: flex; gap: 6px; }
+  .fb button { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); border-radius: 8px;
+           padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.chosen { background: var(--accent-soft); border-color: var(--accent); }
+  details.trace { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  details.trace code { display: block; white-space: pre-wrap; word-break: break-word; }
+  form#composer { border-top: 1px solid var(--line); background: var(--panel); padding: 12px 24px; }
+  #pending { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  #pending .p { position: relative; }
+  #pending img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; }
+  #pending .p button { position: absolute; top: -6px; right: -6px; padding: 0 5px; font-size: 11px; border-radius: 50%; }
+  .row { display: flex; gap: 8px; }
+  textarea { flex: 1; resize: none; height: 46px; padding: 10px; border: 1px solid var(--line);
+             border-radius: 8px; font: inherit; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 16px; }
+  aside h2 { font: 600 16px Georgia, serif; margin: 0 0 4px; }
+  aside .sub { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+  .ci { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .ci img, .ci .noimg { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #eee; flex: none; }
+  .ci .grow { flex: 1; min-width: 0; }
+  .ci .x { padding: 2px 7px; font-size: 12px; }
+  .profile { font-size: 13px; background: var(--accent-soft); border-radius: 8px; padding: 10px; margin-bottom: 14px; }
+  .empty { color: var(--muted); font-size: 13px; }
+  .hint { color: var(--muted); font-size: 13px; text-align: center; margin: auto; max-width: 420px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>House of Panache</h1>
+  <label>User <input id="user" value="demo-user"></label>
+  <label title="Everything you'd buy for one outfit, added up">Outfit budget $ <input id="budget" type="number" min="0" placeholder="none" style="width:80px"></label>
+  <label>Size <input id="size" placeholder="any" style="width:60px"></label>
+  <label>API <input id="api" value="http://localhost:8000" style="width:170px"></label>
+  <span id="status">checking…</span>
+</header>
+<main>
+  <section id="chatcol">
+    <div id="log">
+      <div class="hint" id="hint">
+        Try “find me y2k tops under $50”, or attach photos of your clothes with
+        📎 and say “add these to my closet”. A moodboard screenshot works too:
+        “this is my moodboard”.
+      </div>
+    </div>
+    <form id="composer">
+      <div id="pending"></div>
+      <div class="row">
+        <button type="button" id="attach" title="Attach photos">📎</button>
+        <input type="file" id="file" accept="image/*" multiple hidden>
+        <textarea id="text" placeholder="Ask for an outfit…"></textarea>
+        <button class="primary" id="send">Send</button>
+      </div>
+    </form>
+  </section>
+  <aside>
+    <h2>Your closet</h2>
+    <div class="sub"><span id="ccount">0</span> / 10 items · <button id="reset" style="font-size:12px;padding:2px 8px">Delete all my data</button></div>
+    <div id="profile"></div>
+    <div id="closet"><div class="empty">No items yet.</div></div>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const api = () => $("api").value.replace(/\/$/, "");
+const user = () => $("user").value.trim() || "demo-user";
+let history = [];
+let pending = [];   // {id, data (dataURL)}
+let busy = false;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+// tiny markdown: headings, bold, bullets, paragraphs
+function md(text) {
+  const lines = esc(text).split("\n");
+  let html = "", inList = false;
+  for (let line of lines) {
+    line = line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    const bullet = line.match(/^\s*[-*]\s+(.*)/);
+    if (bullet) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${bullet[1]}</li>`;
+      continue;
+    }
+    if (inList) { html += "</ul>"; inList = false; }
+    const h = line.match(/^#{1,6}\s+(.*)/);
+    if (h) html += `<h4>${h[1]}</h4>`;
+    else if (line.trim()) html += `<p>${line}</p>`;
+  }
+  return html + (inList ? "</ul>" : "");
+}
+
+async function checkHealth() {
+  try {
+    const r = await fetch(api() + "/health");
+    if (!r.ok) throw 0;
+    $("status").textContent = "API connected"; $("status").className = "ok";
+  } catch {
+    $("status").textContent = "API not reachable: start uvicorn"; $("status").className = "bad";
+  }
+}
+
+async function loadUser() {
+  try {
+    const r = await fetch(`${api()}/users/${encodeURIComponent(user())}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    renderCloset(d.closet || []);
+    const p = d.style_profile;
+    $("profile").innerHTML = p
+      ? `<div class="profile"><strong>Style profile</strong><br>${esc(p.summary)}<br>
+         <span style="color:var(--muted)">${esc((p.tags || []).join(", "))}${p.colors?.length ? " · " + esc(p.colors.join(", ")) : ""}</span></div>`
+      : `<div class="profile empty">No style profile yet. Tell it your style or share a moodboard.</div>`;
+  } catch {}
+}
+
+function photo(url, cls = "") {
+  return url ? `<img src="${esc(api() + url)}" alt="">` : `<div class="noimg ${cls}"></div>`;
+}
+
+function renderCloset(items) {
+  $("ccount").textContent = items.length;
+  if (!items.length) { $("closet").innerHTML = `<div class="empty">No items yet.</div>`; return; }
+  $("closet").innerHTML = items.map((i) => `
+    <div class="ci">
+      ${photo(i.photo_url)}
+      <div class="grow"><strong>${esc(i.type)}</strong> · ${esc(i.color)}<br>
+        <span style="color:var(--muted)">${esc(i.category)} · ${esc((i.style_tags || []).join(", "))}</span></div>
+      <button class="x" data-del="${esc(i.item_id)}" title="Remove">✕</button>
+    </div>`).join("");
+}
+
+$("closet").addEventListener("click", async (e) => {
+  const id = e.target.dataset.del;
+  if (!id) return;
+  await fetch(`${api()}/closet/${encodeURIComponent(user())}/${encodeURIComponent(id)}`, {method: "DELETE"});
+  loadUser();
+});
+
+$("reset").addEventListener("click", async () => {
+  if (!confirm(`Delete everything saved for "${user()}"?`)) return;
+  await fetch(`${api()}/users/${encodeURIComponent(user())}`, {method: "DELETE"});
+  history = []; $("log").innerHTML = ""; loadUser();
+});
+
+// photos
+$("attach").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  for (const f of $("file").files) {
+    const data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
+    const id = f.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 30) || "photo";
+    pending.push({id: pending.some((p) => p.id === id) ? id + pending.length : id, data});
+  }
+  $("file").value = "";
+  renderPending();
+};
+function renderPending() {
+  $("pending").innerHTML = pending.map((p, n) =>
+    `<div class="p"><img src="${p.data}" title="${esc(p.id)}"><button type="button" data-n="${n}">✕</button></div>`).join("");
+}
+$("pending").addEventListener("click", (e) => {
+  if (e.target.dataset.n === undefined) return;
+  pending.splice(+e.target.dataset.n, 1); renderPending();
+});
+
+$("text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
+});
+
+$("composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const message = $("text").value.trim();
+  if (!message || busy) return;
+  busy = true; $("send").disabled = true;
+  $("hint")?.remove();
+
+  const images = pending.map((p) => ({id: p.id, data: p.data}));
+  const u = document.createElement("div");
+  u.className = "msg user";
+  u.innerHTML = esc(message) + (images.length
+    ? `<div class="thumbs">${images.map((i) => `<img src="${i.data}">`).join("")}</div>` : "");
+  $("log").append(u);
+  $("text").value = ""; pending = []; renderPending();
+
+  const b = document.createElement("div");
+  b.className = "msg bot";
+  b.innerHTML = `<ul class="progress"><li>Thinking…</li></ul><div class="body"></div>`;
+  $("log").append(b);
+  const prog = b.querySelector(".progress");
+  const scroll = () => { $("log").scrollTop = $("log").scrollHeight; };
+  scroll();
+
+  const budget = $("budget").value;
+  const body = {user_id: user(), message, history, images,
+                budget_max: budget === "" ? null : Number(budget), size: $("size").value.trim() || null};
+  try {
+    const r = await fetch(api() + "/chat/stream", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "", result = null, first = true;
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let cut;
+      while ((cut = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, cut); buf = buf.slice(cut + 2);
+        const line = chunk.split("\n").find((l) => l.startsWith("data: "));
+        if (!line) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.type === "tool_start") {
+          if (first) { prog.innerHTML = ""; first = false; }
+          const li = document.createElement("li");
+          li.textContent = ev.label; li.dataset.tool = ev.tool; prog.append(li); scroll();
+        } else if (ev.type === "tool_end") {
+          const li = [...prog.querySelectorAll("li:not(.done):not(.fail)")].reverse().find((l) => l.dataset.tool === ev.tool);
+          if (li) li.className = ev.ok ? "done" : "fail";
+        } else if (ev.type === "result") {
+          result = ev;
+        } else if (ev.type === "error") {
+          throw new Error(ev.message);
+        }
+      }
+    }
+    if (!result) throw new Error("stream ended without a result");
+    if (first) prog.remove();
+    renderResult(b.querySelector(".body"), result);
+    history.push({role: "user", content: message}, {role: "assistant", content: result.reply});
+    renderCloset(result.closet || []);
+    loadUser();
+  } catch (err) {
+    b.querySelector(".body").innerHTML = `<div class="bubble" style="border-color:var(--bad)">⚠️ ${esc(err.message)}</div>`;
+  } finally {
+    busy = false; $("send").disabled = false; scroll();
+  }
+});
+
+function renderResult(el, r) {
+  let html = `<div class="bubble">${md(r.reply)}`;
+  if (r.search_source === "fallback_dataset")
+    html += `<div class="warn">Live Shopify catalog was unavailable, so these come from the backup dataset.</div>`;
+  if (r.hit_tool_limit) html += `<div class="warn">The agent hit its tool call limit.</div>`;
+  html += `<details class="trace"><summary>Tool trace (${r.trace.length} calls${r.search_source ? ", search: " + esc(r.search_source) : ""})</summary>
+    <code>${r.trace.map((t) => `${t.ok ? "✓" : "✕"} ${esc(t.tool)} ${esc(JSON.stringify(t.args))}`).join("\n")}</code></details></div>`;
+  if (r.outfits?.length) {
+    html += `<div class="cards">${r.outfits.map((o, n) => `
+      <div class="card" data-n="${n}">
+        <h4>${esc(o.title)}</h4>
+        <div class="why">${esc(o.why)}</div>
+        ${o.listings.map((l) => `
+          <div class="piece">${l.image_url ? `<img src="${esc(l.image_url)}" alt="">` : `<div class="noimg"></div>`}
+            <div><div class="tag">To buy</div><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a><br>
+              <span class="price">$${Number(l.price).toFixed(2)}</span> · ${esc(l.seller)}</div></div>`).join("")}
+        ${o.closet_items.map((i) => `
+          <div class="piece">${photo(i.photo_url)}
+            <div><div class="tag">From your closet</div>${esc(i.description || i.type)}</div></div>`).join("")}
+        <div class="total">To buy: <strong>$${Number(o.total_price ?? 0).toFixed(2)}</strong>${o.budget_max != null ? ` of $${o.budget_max} budget` : ""}${o.closet_items.length ? " · closet pieces are free" : ""}</div>
+        <div class="fb"><button data-rate="up">👍</button><button data-rate="down">👎</button></div>
+      </div>`).join("")}</div>`;
+  }
+  el.innerHTML = html;
+  el.querySelectorAll(".card").forEach((card) => {
+    const o = r.outfits[+card.dataset.n];
+    card.querySelectorAll("[data-rate]").forEach((btn) => btn.onclick = async () => {
+      await fetch(api() + "/feedback", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({user_id: user(), rating: btn.dataset.rate, outfit_title: o.title,
+          listing_ids: o.listings.map((l) => l.id), titles: o.listings.map((l) => l.title)})});
+      card.querySelectorAll("[data-rate]").forEach((x) => x.classList.toggle("chosen", x === btn));
+    });
+  });
+}
+
+$("user").addEventListener("change", () => { history = []; $("log").innerHTML = ""; loadUser(); });
+$("api").addEventListener("change", () => { checkHealth(); loadUser(); });
+checkHealth(); loadUser();
+</script>
+</body>
+</html>
