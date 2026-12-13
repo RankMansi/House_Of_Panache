@@ -230,6 +230,23 @@
      "description": "navy oxford button-down shirt"
     }
    ]
+  },
+  "one_camisole": {
+   "style_profile": null,
+   "closet": [
+    {
+     "item_id": "cami1",
+     "type": "camisole",
+     "color": "black and pink",
+     "category": "top",
+     "style_tags": [
+      "casual",
+      "floral",
+      "vintage"
+     ],
+     "description": "Floral print camisole with ruffles"
+    }
+   ]
   }
  },
  "cases": [
@@ -435,8 +452,9 @@
    "expect": {
     "min_outfits": 1,
     "section": "mens",
-    "uses_closet": true
-   }
+    "single_item": true
+   },
+   "note": "one item asked for: shown on its own, without closet pieces"
   },
   {
    "id": "shop_for_womens",
@@ -941,6 +959,45 @@
    },
    "expect": {
     "min_outfits": 1
+   }
+  },
+  {
+   "id": "outfits_from_my_pieces",
+   "user": "one_camisole",
+   "note": "found in browser testing: came back empty, then as blouses that left the camisole out",
+   "message": "No budget",
+   "history": [
+    {
+     "role": "user",
+     "content": "Make me some girly outfits using my pieces"
+    },
+    {
+     "role": "assistant",
+     "content": "What's your budget for this outfit?"
+    }
+   ],
+   "expect": {
+    "min_outfits": 2,
+    "single_item": false,
+    "uses_closet": true,
+    "calls": [
+     "recommend_outfits"
+    ]
+   }
+  },
+  {
+   "id": "form_size_small",
+   "user": "y2k_closet",
+   "note": "found in browser testing: XL jeans and size 10 jackets shown to a size S user",
+   "message": "make me some casual y2k outfits",
+   "preferences": {
+    "budget_max": 80,
+    "size": "S",
+    "shop_for": "womens"
+   },
+   "expect": {
+    "min_outfits": 1,
+    "size": "s"
    }
   }
  ]

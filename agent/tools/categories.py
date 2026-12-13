@@ -46,6 +46,8 @@ _NEVER_WORN = {
     "sticker", "stickers", "decal", "decals", "shoelace", "shoelaces", "insole", "insoles",
     "organizer", "organiser", "deodorizer", "shoehorn", "hanger", "hangers", "mannequin",
     "storage", "keychain", "svg", "pdf", "printable", "sewing",
+    # "Vera Bradley Lunch Brunch Bag" came back for a brunch outfit
+    "lunch", "lunchbox", "cooler", "thermos", "bento", "tumbler",
 }
 # not worn when they come right after one of these item words: "shoe laces", "cedar shoe
 # tree", "bag charm", "boot brush", "dress pattern". "Lace dress" and "combat boots with
@@ -82,8 +84,27 @@ _SET = re.compile(r"\b(?:sets?|co-?ords?|tracksuits?|(?:two|2|three|3)[\s-]?(?:p
 _JEWELRY = re.compile(r"\b(?:jewelry|jewellery|earrings?|necklaces?|bracelets?|rings?)\b", re.IGNORECASE)
 
 
+# a wholesale lot isn't one piece to wear: "Women's Heels Mix Of 20", "10x workwear jackets",
+# "5kg value bundle", "lot of 3 tees"
+_BUNDLE = re.compile(r"\b(?:lot\s+of|bundle|wholesale|mix\s+of\s+\d+|bulk|\d+\s*kg|\d{2,}\s*x"
+                     r"|(?:set|pack)\s+of\s+\d+|\d+\s*(?:pairs|pack)"
+                     # "Recycle Y2K Shoes 15 pcs", "Jeans Y2K WOMAN Premium Mix", "assorted lot"
+                     r"|(?:[4-9]|\d{2,})\s*(?:pcs|pieces|items)|(?:premium|mixed|assorted|grade\s+a)\s+mix"
+                     r"|assorted|mixed\s+lot|recycled?\s+\w+(?:\s+\w+)?\s+\d+\s*pcs)\b", re.IGNORECASE)
+
+
+def is_bundle(text):
+    """A wholesale lot or bundle: not one piece to wear, never shown."""
+    return bool(_BUNDLE.search(text or "") or re.search(r"\bbundle\b", text or "", re.IGNORECASE))
+
+
+def is_set(text):
+    """A matching set (top and bottom in one): a whole outfit that still needs shoes."""
+    return bool(_SET.search(text or "") and not _JEWELRY.search(text or "") and not is_bundle(text))
+
+
 def guess_category(text):
-    if _SET.search(text) and not _JEWELRY.search(text):
+    if _BUNDLE.search(text) or (_SET.search(text) and not _JEWELRY.search(text)):
         return None
     tokens = words(text)
     if not_worn(tokens):

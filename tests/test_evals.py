@@ -253,3 +253,21 @@ def test_body_comment_check_catches_role_play_advice():
     result = good_result()
     result["reply"] = "Outfit 1 and Outfit 2 help downplay any areas you might not want to highlight."
     assert "no_body_comments" in failed(run_checks(CASE, result))
+
+
+def test_pipeline_order_allows_outfits_built_straight_from_the_closet():
+    from evals.checks import pipeline_order
+    trace = [{"tool": "retrieve_memory", "ok": True}, {"tool": "recommend_outfits", "ok": True}]
+    closet_led = {"trace": trace, "outfits": [{"closet_items": [{"item_id": "c"}], "listings": []}]}
+    assert pipeline_order({}, closet_led).passed
+    bought_only = {"trace": trace, "outfits": [{"closet_items": [], "listings": []}]}
+    assert not pipeline_order({}, bought_only).passed
+
+
+def test_size_respected_flags_other_letter_sizes():
+    from evals.checks import size_respected
+    case = {"expect": {"size": "s"}}
+    shown = lambda *titles: {"outfits": [{"listings": [{"title": t} for t in titles]}]}
+    assert size_respected(case, shown("Y2K baby tee (S)", "Floral skirt", "Belt Size XL")).passed
+    result = size_respected(case, shown("Lioness XL Light Wash Jeans", "Jacket Womens Medium"))
+    assert not result.passed and "Lioness" in result.detail

@@ -4,8 +4,8 @@ import json
 import re
 from pathlib import Path
 
-from .categories import guess_category, listing_category
-from .eligibility import requested_sizes, size_status, valid_merchant_url
+from .categories import guess_category, is_bundle, listing_category
+from .eligibility import requested_sizes, size_status, title_size, valid_merchant_url
 from .exclusions import matches_exclusion, request_exclusions
 from .shopify import CatalogError, shopify_search
 
@@ -302,6 +302,8 @@ def search_products(args, ctx, _search=None):
             continue
         if not isinstance(l.get("price"), (int, float)) or l["price"] <= 0:
             continue
+        if is_bundle(l["title"]):  # "Fairycore Bundle", "Heels Mix Of 20": not one piece to wear
+            continue
         if guest and BRIDAL.search(l["title"]):  # a guest shouldn't turn up in a wedding gown
             continue
         if budget is not None and l["price"] > budget:
@@ -319,16 +321,33 @@ def search_products(args, ctx, _search=None):
         # (placeholder backup data has none by design and is labelled as a sample)
         if source == "shopify" and not re.match(r"https?://\S+$", str(l.get("image_url") or "").strip()):
             continue
-        status = size_status(l, target_sizes, target_category)
+        status = size_status(l, target_sizes, target_category,
+                             womens=(ctx.get("preferences") or {}).get("shop_for") == "womens")
         if status == "mismatch":
             wrong_size += 1
             continue
         candidate = {**l, "size_status": status} if status else l
+        if not candidate.get("size") and title_size(l["title"]):
+            # the card shows the size the title names, not "?"
+            candidate = {**candidate, "size": title_size(l["title"])}
         product_id = l.get("product_id") or l["id"]
         previous = eligible.get(product_id)
         if previous is None or (status == "match" and previous.get("size_status") != "match"):
             eligible[product_id] = candidate
     kept = list(eligible.values())
+
+    # the size filter left too few: "70s suede jacket" found mostly mediums for a size S. search
+    # once more with the size in the query ("70s suede jacket small") and add what fits
+    letters = [v for system, v in target_sizes if not system and not v.replace(".", "").isdigit()]
+    if (source == "shopify" and wrong_size >= 2 and len(kept) < 3 and len(letters) == 1
+            and not args.get("_size_retry")):
+        word = {"xs": "xs", "s": "small", "m": "medium", "l": "large"}.get(letters[0], letters[0])
+        retry = search_products({**args, "query": f"{args.get('query', '')} {word}", "_size_retry": True},
+                                ctx, _search)
+        # the retry returns the model's short version; the full listing is in state
+        full = [ctx["state"]["listings"][l["id"]] for l in retry.get("listings", []) if l["id"] in ctx["state"]["listings"]]
+        have = {l.get("product_id") or l["id"] for l in kept}
+        kept += [l for l in full if (l.get("product_id") or l["id"]) not in have]
 
     # "show me 2 more": leave out what the last answer in this conversation showed, unless
     # nothing else is left. only when the user asks for more or different things: "make it

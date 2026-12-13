@@ -11,6 +11,7 @@ from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
 from .tools.memory import mentioned_outfits
 from .tools.search import asks_budget, budget_known, conversation_budget, only_feedback
+from .tools.ranking import wants_closet_led
 
 MAX_TOOL_CALLS = 10
 # only one result of these can count (each replaces the last), so a second call in
@@ -273,6 +274,15 @@ def _reminder(ctx, used, nudged, reply_text=None):
             f"The user's message reacts to {', '.join(unsaved)} from your last answer, but no "
             "feedback was saved. Call save_feedback once for each of them that they liked or "
             "disliked, with outfit_title, the matching rating and a short note. Then answer.")
+    # "outfits using my pieces": the model reads it as "only what I own" and says the closet is
+    # missing pieces, when the code builds outfits around them and buys what's missing
+    if (wants_closet_led(ctx) and not used.get("recommend_outfits") and "closet" not in nudged
+            and not CLOSET_ONLY.search(ctx["shopping_request"] or "") and not only_feedback(ctx)
+            and not (asks_budget(reply_text) and not budget_known(ctx))):
+        return "closet", (
+            "The user asked for outfits using their own pieces. Don't tell them what their closet is "
+            "missing: call recommend_outfits with listing_ids [] now. The code builds each outfit "
+            "around their closet pieces and finds only the missing pieces to buy. Then answer.")
     # found listings, then wrote them up as text without building outfits: the user gets no
     # cards, no links and no totals. the most common failure in the evals
     state = ctx["state"]

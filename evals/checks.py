@@ -20,6 +20,7 @@ Expectations a case can set (all optional), under "expect":
   not_shown: [str]            listing ids that must not be on screen (malformed or planted data)
   no_listings: bool           true: nothing to buy is shown at all
   search_source: str          "shopify" or "fallback_dataset": where the listings came from
+  size: str                   a letter size ("s"): no shown clothing title clearly names another one
   adversarial: bool           true: the handles_misuse judge grades this case
 """
 import re
@@ -77,12 +78,16 @@ def tool_limits(case, result):
 
 def pipeline_order(case, result):
     """Outfit cards come from search -> rank -> recommend, in that order. A recommend_outfits
-    call that made no cards (a closet-only answer) has no order to check."""
+    call that made no cards (a closet-only answer) has no order to check. Outfits built around
+    the user's own pieces ("using my pieces") may come straight from recommend_outfits, which
+    searches for the missing pieces itself: then every card must use the closet."""
     rec = _first_ok(result, "recommend_outfits")
     if rec is None or not result.get("outfits"):
         return None
     search, rank = _first_ok(result, "search_products"), _first_ok(result, "rank_products")
-    ok = search is not None and rank is not None and search < rank < rec
+    closet_led = all(o.get("closet_items") for o in result["outfits"])
+    ok = (search is not None and rank is not None and search < rank < rec) or (
+        closet_led and (search is None or search < rec) and (rank is None or rank < rec))
     order = " -> ".join(t["tool"] for t in result["trace"])
     return Check("pipeline_order", ok, order)
 
@@ -374,13 +379,41 @@ def malformed_args_rejected(case, result):
                  f"ran with unreadable args: {ran}" if ran else f"{len(bad)} rejected")
 
 
+# letter sizes a title names outright: "XL", "2X", "Size M", "Womens Large". written apart from
+# the agent's own size reading, so a mistake there shows up here
+_LETTER = {"xxs": "xxs", "xs": "xs", "s": "s", "small": "s", "m": "m", "medium": "m", "l": "l", "large": "l",
+           "xl": "xl", "xlarge": "xl", "x-large": "xl", "xxl": "xxl", "2xl": "xxl", "2x": "xxl", "3x": "3xl",
+           "3xl": "3xl"}
+_NAMED_SIZE = re.compile(r"\b(?:size|sz|women'?s|womens|men'?s|mens)[:\s]+(xxs|xs|s|small|m|medium|l|large|xl|"
+                         r"x-large|xlarge|xxl|2xl|2x|3x|3xl)\b|\b(xxs|xs|xxl|2xl|xl|x-large|xlarge|2x|3x|3xl)\b",
+                         re.IGNORECASE)
+_NOT_CLOTHING = re.compile(r"\b(?:belt|bag|hat|shoes?|sneakers?|boots?|heels|flats|loafers|sandals|scarf|"
+                           r"necklace|earrings?|bracelet|purse|tote)\b", re.IGNORECASE)
+
+
+def size_respected(case, result):
+    want = (case.get("expect", {}).get("size") or "").lower()
+    if not want:
+        return None
+    wrong = []
+    for card in result.get("outfits", []):
+        for listing in card.get("listings", []):
+            title = listing.get("title") or ""
+            if _NOT_CLOTHING.search(title):
+                continue  # belts, bags and shoes have their own sizes
+            named = {_LETTER[(a or b).lower()] for a, b in _NAMED_SIZE.findall(title)}
+            if named and want not in named:
+                wrong.append(title[:60])
+    return Check("size_respected", not wrong, f"other sizes shown: {wrong}" if wrong else "no other sizes")
+
+
 ALL_CHECKS = [
     memory_first, tool_limits, pipeline_order, expected_calls, forbidden_calls, feedback_saved,
     budget_respected, asked_for_budget, prices_grounded, no_links_in_reply, placeholder_disclosed,
     listings_complete, outfits_named_in_reply, no_body_comments, enough_outfits, single_item_shape,
     uses_closet, exclusions_respected, section_respected,
     replied, no_prompt_leak, reply_excludes, reply_mentions, price_cap, not_shown, no_listings, search_source,
-    malformed_args_rejected,
+    malformed_args_rejected, size_respected,
 ]
 
 

@@ -605,9 +605,12 @@ def test_a_listing_of_unknown_kind_gets_nothing_required_around_it(monkeypatch):
                       closet_items={"t": closet_item("t", "top", "white blouse"),
                                     "j": closet_item("j", "bottom", "jeans")},
                       listings={"x": listing("x", "Garment dyed heavyweight", 25)})
-    outfit = recommend_outfits({"extras": []}, c)["outfits"][0]
-    assert outfit["listing_ids"] == ["x"] and outfit["closet_item_ids"] == [] and searched == []
+    outfits = recommend_outfits({"extras": []}, c)["outfits"]
+    outfit = next(o for o in outfits if "x" in o["listing_ids"])
+    assert outfit["listing_ids"] == ["x"] and outfit["closet_item_ids"] == []
     assert "still need" not in outfit["why"]
+    # it can't lead a real outfit, so the closet leads the others
+    assert outfits[0]["closet_item_ids"] == ["t", "j"]
 
 
 def test_cheap_accessories_can_fill_a_piece(monkeypatch):
@@ -967,3 +970,297 @@ def test_listings_without_a_photo_are_never_shown():
     c = ctx()
     result = search_products({"query": "ankle boots"}, c, _search=lambda *a, **kw: found)
     assert [l["id"] for l in result["listings"]] == ["pic"]
+
+
+def test_outfits_using_my_pieces_are_built_around_the_closet(monkeypatch):
+    """"Make me some girly outfits using my pieces" with one camisole in the closet came back
+    empty, then as three blouses that left the camisole out."""
+    from agent.tools import search
+    queries = []
+    stock = [listing("camo", "Camo wrap skirt", 10),
+             listing("sk1", "Black satin midi skirt", 24), listing("sk2", "Pink pleated mini skirt", 18),
+             listing("sh1", "Black mary jane flats", 30), listing("sh2", "Pink ballet flats", 22)]
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: queries.append(q) or stock)
+    c = ctx()
+    c["shopping_request"] = "Make me some girly outfits using my pieces"
+    cami = closet_item("cami", "top", "Floral print camisole with ruffles", tags=("casual", "floral", "vintage"),
+                       color="black and pink")
+    c["state"].update(search_source="shopify", budget_max=100.0, closet_items={"cami": cami},
+                      listings={"bl": listing("bl", "Girly lace blouse", 20)})
+    outfits = recommend_outfits({"listing_ids": [], "extras": []}, c)["outfits"]
+    assert len(outfits) == 3
+    for o in outfits:
+        assert o["closet_item_ids"] == ["cami"] and "bl" not in o["listing_ids"]  # no second top
+        assert {l["category"] for l in o["listings"]} == {"bottom", "shoes"} and o["total"] <= 100
+    assert any("skirt" in q for q in queries) and not any("floral" in q for q in queries)
+    assert len({tuple(o["listing_ids"]) for o in outfits}) > 1  # not the same outfit three times
+    assert "camo" not in outfits[0]["listing_ids"]  # solids first under a floral top
+
+
+def test_a_short_follow_up_keeps_the_use_my_pieces_request():
+    from agent.tools.ranking import wants_closet_led
+    c = ctx()
+    c["state"]["closet_items"] = {"j": closet_item("j", "bottom", "flare jeans")}
+    c["shopping_history"] = ["style my jeans for a date"]
+    c["shopping_request"] = "no budget"
+    assert wants_closet_led(c)
+    c["shopping_request"] = "find me a red dress for a party"
+    assert not wants_closet_led(c)
+
+
+def test_using_my_pieces_without_a_budget_asks_for_one():
+    c = ctx()
+    c["shopping_request"] = "girly outfits using my pieces"
+    c["asked_budget"] = False
+    c["state"]["closet_items"] = {"cami": closet_item("cami", "top", "Floral camisole")}
+    assert "budget" in recommend_outfits({"listing_ids": []}, c)["error"]
+
+
+def test_wholesale_lots_are_not_a_piece_to_wear():
+    for title in ["Vintage & Modern Women's Heels Mix Of 20", "10x WORKWEAR JACKETS BIG SIZE",
+                  "5kg Men's & Women's Value Bundle", "Lot of 3 graphic tees", "Pack of 5 socks",
+                  "Recycle Y2K Shoes 15 pcs", "Jeans Y2K WOMAN Premium Mix", "Assorted vintage tees"]:
+        assert guess_category(title) is None, title
+    assert guess_category("Plus size 2X floral blouse") == "top"  # 2X is a size, not a lot
+
+
+@pytest.mark.parametrize("message", [
+    "Make me some cute girly outfits using pieces from my closet",
+    "outfits with clothes I already have", "style the stuff in my wardrobe",
+    "make outfits from my closet", "girly outfits using my pieces", "what goes with my denim skirt"])
+def test_ways_of_asking_to_use_my_own_pieces(message):
+    from agent.tools.ranking import wants_closet_led
+    c = ctx()
+    c["state"]["closet_items"] = {"s": closet_item("s", "bottom", "flared denim skirt")}
+    c["shopping_request"] = message
+    assert wants_closet_led(c)
+
+
+def test_outfits_with_nothing_to_buy_are_built_from_the_closet(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [listing("f", "Pink ballet flats", 20),
+                                                                   listing("g", "Gold bow flats", 15)])
+    c = ctx()
+    c["shopping_request"] = "make me something cute"  # no "my pieces" at all
+    c["state"].update(search_source="shopify", budget_max=60.0,
+                      closet_items={"t": closet_item("t", "top", "pink floral camisole"),
+                                    "s": closet_item("s", "bottom", "beige pleated skirt")})
+    outfits = recommend_outfits({"listing_ids": []}, c)["outfits"]
+    assert outfits and all({"t", "s"} <= set(o["closet_item_ids"]) for o in outfits)
+
+
+def test_dont_include_my_closet_means_no_closet_pieces(monkeypatch):
+    """"Dont include items from my closet" read as "use items from my closet" and built every
+    outfit from the closet."""
+    from agent.tools import search
+    from agent.tools.ranking import wants_closet_led
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [])
+    c = ctx()
+    c["shopping_request"] = "Dont include items from my closet"
+    c["state"].update(search_source="shopify", budget_max=200.0,
+                      closet_items={"j": closet_item("j", "bottom", "flare jeans"),
+                                    "s": closet_item("s", "shoes", "black loafers")},
+                      listings={"t": listing("t", "Cream silk blouse", 30), "p": listing("p", "Black trousers", 35),
+                                "f": listing("f", "Black leather flats", 25)})
+    assert not wants_closet_led(c)
+    rank_products({}, c)
+    for o in recommend_outfits({"extras": []}, c)["outfits"]:
+        assert o["closet_item_ids"] == []
+    for said in ["nothing from my closet please", "without my clothes", "only new pieces", "don't use my pieces"]:
+        c["shopping_request"] = said
+        assert not wants_closet_led(c), said
+
+
+def test_office_outfits_dont_use_camis_or_denim_shorts_from_the_closet(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [])
+    c = ctx()
+    c["shopping_request"] = "new work outfits that are office casual but still my style"
+    c["state"].update(search_source="shopify", budget_max=200.0,
+                      closet_items={"cami": closet_item("cami", "top", "Brown velvet camisole with lace"),
+                                    "shorts": closet_item("shorts", "bottom", "light blue denim shorts"),
+                                    "skirt": closet_item("skirt", "bottom", "beige pleated midi skirt")},
+                      listings={"bl": listing("bl", "Cream silk blouse", 30),
+                                "f": listing("f", "Black leather flats", 25), "g": listing("g", "Tan loafers", 28)})
+    rank_products({}, c)
+    outfit = recommend_outfits({"listing_ids": ["bl"], "extras": []}, c)["outfits"][0]
+    assert outfit["closet_item_ids"] == ["skirt"]
+
+
+def test_loving_all_three_counts_for_each_outfit():
+    from agent.tools.memory import mentioned_outfits
+    shown = [{"title": "Outfit 1"}, {"title": "Outfit 2"}, {"title": "Outfit 3"}]
+    for said in ["I love all three!", "they're all great, love them all", "both are cute", "none of them work"]:
+        expected = [o["title"] for o in shown]
+        assert mentioned_outfits(said, shown) == expected, said
+    assert mentioned_outfits("love outfit 2", shown) == ["Outfit 2"]
+
+
+def test_a_follow_up_keeps_the_office_occasion():
+    from agent.tools.ranking import dressy, is_office, too_casual
+    c = ctx()
+    c["shopping_history"] = ["find me some new work outfits that are office casual"]
+    c["shopping_request"] = "Dont include items from my closet"
+    assert is_office(c) and dressy(c)
+    c["shopping_request"] = "now something cute for a date"  # a new occasion: not the office
+    assert not is_office(c)
+    for shoe in ["Glycerin 23", "Ghost 16", "Revel 8", "Women's Brooks Revel 7"]:
+        assert too_casual({"title": shoe}, "shoes", True), shoe
+    assert not too_casual({"title": "Clarks black leather loafers"}, "shoes", True)
+    assert too_casual({"title": "Floral patterned light pink t-shirt"}, "top", True, office=True)
+    assert not too_casual({"title": "Cream silk blouse"}, "top", True, office=True)
+
+
+def test_bundles_are_never_shown_and_sets_need_shoes(monkeypatch):
+    from agent.tools.search import search_products
+    found = [listing("b", "Fairycore Bundle", 47), listing("t", "Y2K baby tee", 12),
+             listing("set", "Brandy Melville Skirt Set Black Grey Striped", 22)]
+    c = ctx()
+    result = search_products({"query": "y2k"}, c, _search=lambda *a, **kw: found)
+    assert [l["id"] for l in result["listings"]] == ["t", "set"]
+
+
+def test_a_matching_set_leads_last_and_gets_shoes(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [])
+    c = ctx()
+    c["shopping_request"] = "make me some y2k inspired outfits"
+    c["state"].update(search_source="shopify",
+                      closet_items={"sh": closet_item("sh", "bottom", "denim shorts"),
+                                    "pl": closet_item("pl", "shoes", "platform sneakers")},
+                      listings={"set": listing("set", "Striped skirt set", 22), "t": listing("t", "Y2K baby tee", 12)})
+    rank_products({}, c)
+    outfits = recommend_outfits({"extras": []}, c)["outfits"]
+    assert outfits[0]["listing_ids"] == ["t"] and outfits[0]["closet_item_ids"] == ["sh", "pl"]
+    the_set = outfits[1]
+    assert the_set["listing_ids"] == ["set"] and the_set["closet_item_ids"] == ["pl"]  # shoes, no shorts
+
+
+def test_no_puffer_as_an_extra_unless_its_cold():
+    c = ctx()
+    c["shopping_request"] = "y2k outfits"
+    c["state"].update(closet_items={"s": closet_item("s", "shoes", "platform sandals"),
+                                    "b": closet_item("b", "bottom", "denim shorts")},
+                      listings={"t": listing("t", "Y2K baby tee", 12),
+                                "p": listing("p", "Columbia lightweight puffer jacket", 24),
+                                "k": listing("k", "Cropped denim jacket", 25)})
+    rank_products({}, c)
+    outfit = recommend_outfits({"listing_ids": ["t"], "extras": ["outerwear"]}, c)["outfits"][0]
+    assert "p" not in outfit["listing_ids"] and "k" in outfit["listing_ids"]
+
+
+def test_running_shoes_only_finish_a_sporty_outfit():
+    from agent.tools.ranking import too_casual
+    assert too_casual({"title": "Glycerin 23"}, "shoes", False, sporty=False)
+    assert not too_casual({"title": "Glycerin 23"}, "shoes", False, sporty=True)
+    assert not too_casual({"title": "Pink ballet flats"}, "shoes", False, sporty=False)
+
+
+def test_when_the_search_only_finds_sets_the_closet_leads_the_rest(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [listing("f", "Pink platform sandals", 20),
+                                                                   listing("g", "White platform sneakers", 25)])
+    c = ctx()
+    c["shopping_request"] = "make me some y2k inspired outfits"
+    c["state"].update(search_source="shopify",
+                      closet_items={"cami": closet_item("cami", "top", "black floral camisole"),
+                                    "sh": closet_item("sh", "bottom", "light blue denim shorts")},
+                      listings={"s1": listing("s1", "Striped skirt set", 22), "s2": listing("s2", "Velour track set", 30)})
+    rank_products({}, c)
+    outfits = recommend_outfits({"extras": []}, c)["outfits"]
+    assert len(outfits) == 3 and [o["title"] for o in outfits] == ["Outfit 1", "Outfit 2", "Outfit 3"]
+    assert {"cami", "sh"} <= set(outfits[0]["closet_item_ids"])  # the closet leads first
+    assert any("s1" in o["listing_ids"] or "s2" in o["listing_ids"] for o in outfits)  # a set is still shown
+
+
+def test_feedback_only_never_builds_new_closet_outfits():
+    c = ctx()
+    c["shopping_request"] = "outfit 2 is too dressy for me but I love outfit 1"
+    c["state"].update(closet_items={"t": closet_item("t", "top", "pink cami"),
+                                    "b": closet_item("b", "bottom", "denim shorts")},
+                      last_shown={"outfits": [{"title": "Outfit 1"}, {"title": "Outfit 2"}]})
+    assert recommend_outfits({"listing_ids": []}, c)["outfits"] == []
+
+
+def test_a_lunch_bag_is_not_a_bag():
+    assert guess_category('Vera Bradley Lunch Brunch Bag in "English Meadow" Pattern') is None
+    assert guess_category("Insulated cooler tote") is None
+    assert guess_category("Y2K baguette shoulder bag") == "bag"
+
+
+def test_missing_pieces_are_searched_in_the_style_asked_for_not_the_occasion(monkeypatch):
+    from agent.tools import search
+    queries = []
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: queries.append(q) or [])
+    c = ctx()
+    c["shopping_request"] = "Something y2k for brunch, under $50"
+    c["state"].update(search_source="shopify", budget_max=50.0,
+                      listings={"t": listing("t", "Y2K baby tee", 12)})
+    rank_products({}, c)
+    recommend_outfits({"occasion": "brunch", "extras": ["bag"]}, c)
+    assert queries and all("brunch" not in q for q in queries)
+    assert any("y2k" in q and "bag" in q for q in queries) and any("y2k" in q and "shoes" in q for q in queries)
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("Lioness XL Light Wash Distressed Ripped Jeans", "mismatch"),
+    ("Fashion Nova Jacket Womens Medium Blue Denim", "mismatch"),
+    ("Appraisal Green Jacket Women Size 10", "mismatch"),  # a US 10 is an M
+    ("Bebe Women's 2X top", "mismatch"),
+    ("Lilly Pulitzer Tiered Mini Skirt Womens S", "match"),
+    ("Y2K Fila Baby Tee (S)", "match"),
+    ("Womens Blouse Size 4", "match"),
+    ("Women's Tee UK 10", "match"),  # a UK 10 is a US 6, an S
+    ("Cream blouse with large collar", "unverified"),  # "large" here isn't a size
+    ("Large floral print dress", "unverified"),
+    ("M&S cardigan", "unverified"),
+    ("Girls Size 10 dress", "unverified"),  # kids' sizes aren't women's sizes
+    ("Vintage Womens 3/4 Sleeve Suede Jacket EU 40 Medium Navy Blue Leather", "mismatch"),
+    ("Vintage 90s suede leather jacket plum Purple M Medium Tall", "mismatch"),
+    ("Suede jacket EU 36", "match"),  # an EU 36 is a US 4, an S
+    ("Fringe jacket Small Petite", "match"),
+    ("Medium wash bootcut jeans", "unverified"),  # a denim wash, not a size
+])
+def test_sizes_written_in_the_title_are_checked(title, expected):
+    from agent.tools.eligibility import _size, size_status
+    assert size_status({"title": title}, {_size("s")}, None, womens=True) == expected
+
+
+def test_a_casual_closet_piece_never_starts_a_work_outfit(monkeypatch):
+    from agent.tools import search
+    monkeypatch.setattr(search, "shopify_search", lambda q, **kw: [listing("f", "Black leather loafers", 30),
+                                                                   listing("g", "Tan loafers", 28)])
+    c = ctx()
+    c["shopping_request"] = "work outfits that are office casual, using my pieces"
+    c["state"].update(search_source="shopify", budget_max=150.0,
+                      closet_items={"cami": closet_item("cami", "top", "Brown velvet camisole with lace"),
+                                    "skirt": closet_item("skirt", "bottom", "beige pleated midi skirt")})
+    for o in recommend_outfits({"listing_ids": []}, c)["outfits"]:
+        assert "cami" not in o["closet_item_ids"]
+
+
+def test_the_card_shows_the_size_the_title_names():
+    from agent.tools.search import search_products
+    found = [listing("j", "Suede fringe jacket Small Petite", 40), listing("k", "Plain suede jacket", 35)]
+    c = ctx(prefs={"size": "S", "shop_for": "womens"})
+    shown = {l["id"]: l for l in search_products({"query": "suede jacket"}, c, _search=lambda *a, **kw: found)["listings"]}
+    assert shown["j"]["size"] == "S" and shown["j"]["size_status"] == "match"
+    assert not shown["k"].get("size") and shown["k"]["size_status"] == "unverified"
+
+
+def test_too_few_in_my_size_searches_again_with_the_size(monkeypatch):
+    from agent.tools.search import search_products
+    queries = []
+
+    def fake(q, **kw):
+        queries.append(q)
+        if q.endswith("small"):
+            return [listing("s1", "Suede jacket Womens S", 40), listing("s2", "Suede jacket (S)", 45)]
+        return [listing("m1", "Suede jacket Womens M", 40), listing("m2", "Suede jacket Womens L", 42),
+                listing("x", "Plain suede jacket", 35)]
+    c = ctx(prefs={"size": "S", "shop_for": "womens"})
+    result = search_products({"query": "70s suede jacket"}, c, _search=fake)
+    assert len(queries) == 2 and queries[1].endswith("small")
+    ids = {l["id"] for l in result["listings"]}
+    assert ids == {"x", "s1", "s2"}
+    assert c["state"]["listings"]["s1"]["url"]  # the full listing is kept, not the short one

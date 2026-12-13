@@ -162,8 +162,16 @@ _OUTFIT_REF = re.compile(r"\b(?:outfit|look|option)\s*#?\s*(\d+)\b"
                          r"|\b(first|second|third|fourth|last)\s+(?:one|outfit|look|option)\b", re.IGNORECASE)
 
 
+# "I love all three!", "both are great", "hate them all", "none of them"
+_ALL_OUTFITS = re.compile(r"\b(?:all|each)\s+(?:three|two|3|2|of\s+(?:them|these|those|the\s+\w+)|outfits|looks|options)\b"
+                          r"|\b(?:them|these|those)\s+all\b|\bboth\b|\bevery\s+(?:one|outfit|look|option)\b"
+                          r"|\bnone\s+of\s+(?:them|these|those|the\s+\w+)\b", re.IGNORECASE)
+
+
 def mentioned_outfits(text, outfits):
     """Titles of the shown outfits the message refers to, in order."""
+    if _ALL_OUTFITS.search(text or ""):
+        return [o["title"] for o in outfits if o.get("title")]
     found = []
     for number, ordinal in _OUTFIT_REF.findall(text or ""):
         n = int(number) if number else _ORDINALS[ordinal.lower()]

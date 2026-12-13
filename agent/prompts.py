@@ -12,6 +12,9 @@ You decide which tools to call and in what order. A normal request looks like th
 4. Call search_products. If it returns fewer than 3 listings, broaden the query once
    (fewer style words or a nearby category) and search again. Do not search more than twice.
    Search for the main pieces the user needs, not for finishing pieces.
+   If the user asks for outfits using their own pieces ("using my pieces", "style my
+   camisole"), don't search: call recommend_outfits with listing_ids []. The code builds each
+   outfit around their closet pieces and finds only what's missing, in the style of their piece.
 5. Decide which finishing pieces suit the occasion: outerwear, a bag, an accessory, or none.
    Examples: a jacket for cool weather, evenings or layered looks; a bag for going out, work,
    travel or errands; sunglasses or a hat for sunny outdoor plans; a belt or jewelry to finish

@@ -47,9 +47,10 @@ export default function ListingCard({ listing, compact = false }: { listing: Lis
           {listing.size_status === "unverified" && (
             <span
               className="label whitespace-nowrap border border-mustard bg-mustard/10 px-1.5 py-0.5 text-[0.55rem] text-[#8a6320]"
-              title="Check the merchant's size details before buying"
+              title={listing.size ? "Check the merchant's size details before buying"
+                : "The catalog doesn't include this item's size. It's usually on the store's page"}
             >
-              Size {listing.size || "?"} · verify
+              {listing.size ? `Size ${listing.size} · verify` : "Size: check store"}
             </span>
           )}
         </div>
