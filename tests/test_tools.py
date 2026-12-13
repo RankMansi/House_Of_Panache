@@ -676,7 +676,7 @@ def test_missing_piece_search_uses_the_occasion_and_drops_near_free_items(monkey
                       style_profile={"tags": ["romantic", "feminine"], "colors": [], "summary": ""},
                       listings={"d": listing("d", "Floral midi dress", 25)})
     outfit = recommend_outfits({"occasion": "wedding", "extras": []}, c)["outfits"][0]
-    assert queries == ["wedding shoes"]
+    assert queries == ["women's wedding shoes"]  # a dress implies the women's section
     assert outfit["listing_ids"] == ["d", "heels"]
 
 
@@ -789,3 +789,29 @@ def test_retrieve_memory_counts_the_whole_closet_by_category(monkeypatch):
     out = retrieve_memory({"query": "boots"}, ctx())
     assert len(out["closet_items"]) == 6  # only some items are shown
     assert out["closet_categories"] == {"shoes": 1, "top": 7}  # but all are counted
+
+
+def _extra_queries(monkeypatch, main_titles, request="an outfit for a party under $120", prefs=None):
+    from agent.tools import search
+    queries = []
+    monkeypatch.setattr(search, "shopify_search",
+                        lambda query, **kw: queries.append(query) or [listing("j", "Black blazer", 30)])
+    c = ctx(prefs=prefs or {})
+    c["shopping_request"] = request
+    c["state"].update(search_source="shopify", budget_max=120.0,
+                      listings={f"m{n}": listing(f"m{n}", t, 40) for n, t in enumerate(main_titles)})
+    recommend_outfits({"extras": ["outerwear"]}, c)
+    return queries
+
+
+def test_extra_pieces_search_the_main_pieces_section(monkeypatch):
+    assert _extra_queries(monkeypatch, ["Floral midi dress"])[0].startswith("women's ")
+    assert _extra_queries(monkeypatch, ["Men's oxford shirt"])[0].startswith("men's ")
+    # mixed or unclear: no section, as before
+    assert not _extra_queries(monkeypatch, ["Floral midi dress", "Men's oxford shirt"])[0].startswith(("women's", "men's"))
+    assert not _extra_queries(monkeypatch, ["Grey hoodie"])[0].startswith(("women's", "men's"))
+
+
+def test_extra_pieces_for_a_wedding_guest_are_formal(monkeypatch):
+    queries = _extra_queries(monkeypatch, ["Black cocktail dress"], request="an outfit for my cousin's wedding")
+    assert "women's formal light jacket" in queries and "women's formal shoes" in queries

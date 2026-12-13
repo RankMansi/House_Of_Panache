@@ -3,11 +3,13 @@
 Both are plain code on purpose: same input gives the same ranking, it's cheap,
 and the evals can check it. The model's job is to explain the result, not to do the math.
 """
+import re
+
 from .. import ai
 from .categories import NEEDS, guess_category, item_category, words
 from .exclusions import matches_exclusion, request_exclusions
 from .memory import disliked_listing_ids
-from .search import search_products, wants_single_item
+from .search import search_products, wants_single_item, wedding_guest
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
 W_REQUEST = 0.75
@@ -43,8 +45,11 @@ def _search_slot(slot, ctx, price_cap=None, fit_words=frozenset(), occasion=""):
     if state.get("catalog_down"):
         return []  # each search would wait out the catalog again, and backup data can't fill a piece
     profile = state.get("style_profile") or {}
+    if wedding_guest(ctx):
+        occasion = "formal"  # "wedding accessories" finds ring pillows and boutonnieres
     lead = [occasion] if occasion else (profile.get("tags") or [])[:2]
-    query = " ".join(lead + [SLOT_QUERY[slot]])
+    section = _outfit_section(ctx)
+    query = " ".join(([section] if section else []) + lead + [SLOT_QUERY[slot]])
     before, source, budget = set(state["listings"]), state.get("search_source"), state.get("budget_max")
     args = {"query": query, "limit": 10}
     if price_cap is not None:
@@ -68,6 +73,30 @@ def _search_slot(slot, ctx, price_cap=None, fit_words=frozenset(), occasion=""):
     for i in set(state["listings"]) - before - set(keep):
         del state["listings"][i]  # only what an outfit can use reaches the frontend
     return keep
+
+
+_WOMENS = re.compile(r"\b(?:wom[ae]n'?s?|ladies|ladies'|womenswear|girls?)\b", re.IGNORECASE)
+_MENS = re.compile(r"\b(?:men'?s?|mens'|menswear|boys?|gentlemen'?s?)\b", re.IGNORECASE)
+
+
+def _outfit_section(ctx):
+    """"women's" or "men's" for the extra-piece searches, from the main pieces found so far,
+    when the form doesn't set Shop for. Without it a search for a jacket to go with a cocktail
+    dress finds men's suit jackets. Mixed or unclear: None, search everything as before."""
+    if (ctx.get("preferences") or {}).get("shop_for") in ("womens", "mens", "all"):
+        return None  # search_products adds it, or the user wants everything
+    womens = mens = 0
+    for listing in ctx["state"]["listings"].values():
+        title = listing.get("title") or ""
+        if _WOMENS.search(title) or guess_category(title) == "dress":
+            womens += 1
+        elif _MENS.search(title):
+            mens += 1
+    if womens and not mens:
+        return "women's"
+    if mens and not womens:
+        return "men's"
+    return None
 
 
 def _profile_words(profile):
