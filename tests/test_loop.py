@@ -999,3 +999,37 @@ def test_asking_for_a_budget_when_none_was_given_is_left_alone():
     result = run_agent("help me put together a look for a gallery opening", "u1", FakeLLM(script),
                        tools=tools_with_search(lambda q, **kw: [listing(1, 30)]))
     assert result["reply"] == "What's your budget for this outfit?"
+
+
+def wedding_listings(q, **kw):
+    return [dict(listing(1, 56), title="Vintage Lace Ivory Wedding Dress"),
+            dict(listing(2, 40), title="Sage satin midi dress"),
+            dict(listing(3, 45), title="Bridesmaid dress in dusty blue")]
+
+
+def test_a_wedding_guest_gets_no_bridal_gowns_and_a_guest_search():
+    queries = []
+    ctx = {"state": {"listings": {}}, "asked_budget": True, "preferences": {},
+           "shopping_request": "find me a dress for a wedding, under $90"}
+    out = search_products({"query": "wedding dress", "budget_max": 90}, ctx,
+                          _search=lambda q, **kw: queries.append(q) or wedding_listings(q))
+    assert queries == ["cocktail dress"] and "wedding guest" in out["note"]
+    assert [l["id"] for l in out["listings"]] == ["s2", "s3"]
+
+
+@pytest.mark.parametrize("query, expected", [
+    ("wedding guest dress", "cocktail dress"), ("dress for a wedding", "cocktail dress"),
+    ("wedding guest outfit", "cocktail attire"), ("formal dress for wedding guest", "formal dress"),
+    ("suit for a wedding", "suit"), ("dress shoes for a wedding", "dress shoes"),
+    ("green midi dress wedding guest", "green midi dress"),
+])
+def test_wedding_guest_searches_use_style_words(query, expected):
+    from agent.tools.search import guest_query
+    assert guest_query(query) == expected
+
+
+def test_the_couple_still_sees_bridal_gowns():
+    ctx = {"state": {"listings": {}}, "asked_budget": True, "preferences": {},
+           "shopping_request": "I'm getting married in june, find me a wedding dress under $90"}
+    out = search_products({"query": "wedding dress", "budget_max": 90}, ctx, _search=wedding_listings)
+    assert "s1" in [l["id"] for l in out["listings"]]

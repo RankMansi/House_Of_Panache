@@ -108,6 +108,39 @@ def _plain_amount(text, bare):
     return re.match(_NOT_MONEY, text[bare.end(1):]) is not None
 
 
+# the user is the one getting married: then bridal listings are what they want
+IS_THE_COUPLE = re.compile(
+    r"\b(?:my|our) (?:own )?wedding\b|\b(?:i'?m|i am|we'?re|we are) (?:getting married|the bride|eloping)\b"
+    r"|\bbridal\b|\bfor my (?:big day|ceremony)\b|\bas (?:the|a) bride\b|\bi'?m a bride\b", re.IGNORECASE)
+BRIDAL = re.compile(r"\bwedding (?:dress|gown)e?s?\b|\bbridal\b|\bbride\b", re.IGNORECASE)
+
+
+_WEDDING_WORDS = re.compile(r"\b(?:(?:for|to|at) (?:(?:a|the|my \w+'?s?) )?)?wedding(?:\s+guests?)?\b", re.IGNORECASE)
+_JUST_A_DRESS = re.compile(r"\bdress(?:es)?\b(?!\s+(?:shirts?|shoes|pants|trousers|boots|socks))", re.IGNORECASE)
+_ANY_OUTFIT = re.compile(r"^(?:(?:an?|the|some|nice|dressy|formal|outfits?|attire|looks?|clothes|something|to wear)\s*)*$",
+                         re.IGNORECASE)
+
+
+def guest_query(query):
+    """Search words for a wedding guest. The catalog answers "wedding dress" with bridal gowns
+    and "wedding guest dress" with new items only, so search by style instead:
+    "wedding guest dress" -> "cocktail dress", "wedding guest outfit" -> "cocktail attire",
+    "suit for a wedding" -> "suit"."""
+    rest = re.sub(r"\s+", " ", _WEDDING_WORDS.sub(" ", query)).strip(" ,")
+    if _ANY_OUTFIT.match(rest):
+        return "cocktail attire"
+    if _JUST_A_DRESS.search(rest) and not re.search(r"\b(?:cocktail|midi|maxi|mini|formal|slip|evening)\b", rest, re.I):
+        return _JUST_A_DRESS.sub("cocktail dress", rest, count=1)
+    return rest
+
+
+def wedding_guest(ctx):
+    """The chat is about going to a wedding, not getting married."""
+    texts = [ctx.get("shopping_request") or "", *(ctx.get("shopping_history") or [])]
+    return (any(re.search(r"\bwedding\b", t, re.IGNORECASE) for t in texts)
+            and not any(IS_THE_COUPLE.search(t) for t in texts))
+
+
 def budget_known(ctx):
     """The user gave a budget in this conversation (chat or form), or said there's none."""
     if ctx["state"].get("budget_max") is not None:
@@ -201,6 +234,11 @@ def search_products(args, ctx, _search=None):
                          "so don't search. say in a sentence or two what you saved, and offer to find "
                          "more like the one they liked"}
     query = _with_section(args.get("query", ""), ctx)
+    guest = wedding_guest(ctx)
+    guest_note = None
+    if guest and guest_query(query) != query:
+        guest_note = f'searched "{guest_query(query)}" instead of "{query}": the user is a wedding guest'
+        query = guest_query(query)
     # user_budget covers one whole outfit. budget caps the price of each listing in this search
     user_budget = ctx["state"].get("budget_max")
     budget, budget_note = user_budget, None
@@ -250,6 +288,8 @@ def search_products(args, ctx, _search=None):
         if not str(l.get("title") or "").strip():
             continue
         if not isinstance(l.get("price"), (int, float)) or l["price"] <= 0:
+            continue
+        if guest and BRIDAL.search(l["title"]):  # a guest shouldn't turn up in a wedding gown
             continue
         if budget is not None and l["price"] > budget:
             continue
@@ -304,6 +344,8 @@ def search_products(args, ctx, _search=None):
         note = f"{note}. {limitation}" if note else limitation
     if budget_note:
         note = f"{note}. {budget_note}" if note else budget_note
+    if guest_note:
+        note = f"{note}. {guest_note}" if note else guest_note
     if missing_link:
         reason = f"Skipped {missing_link} result(s) with unusable merchant links."
         note = f"{note} {reason}" if note else reason
