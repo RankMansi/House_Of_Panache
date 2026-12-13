@@ -132,8 +132,27 @@ def _with_section(query, ctx):
     return f"{section} {query}".strip()
 
 
+# anything that asks for items, as opposed to only reacting to the last ones ("outfit 2 is too
+# dressy but I love outfit 1"). generous on purpose: a false "asks" only lets a search run
+ASKS_FOR_ITEMS = re.compile(
+    r"\?|\b(find|show|search|look(?:ing)? for|need|want|get me|suggest|recommend|instead|swap|"
+    r"replace|switch|change|try|more|less|cheaper|similar|something|anything|another|other|else)\b",
+    re.IGNORECASE)
+
+
+def only_feedback(ctx):
+    """Feedback was saved in this request and the message asks for nothing new."""
+    return bool(ctx["state"].get("reacted_to")) and not (
+        ASKS_FOR_NEW.search(_clean(ctx.get("shopping_request")))
+        or ASKS_FOR_ITEMS.search(ctx.get("shopping_request") or ""))
+
+
 def search_products(args, ctx, _search=None):
     search = _search or shopify_search
+    if only_feedback(ctx):
+        return {"error": "the user only reacted to the last outfits and didn't ask for anything new, "
+                         "so don't search. say in a sentence or two what you saved, and offer to find "
+                         "more like the one they liked"}
     query = _with_section(args.get("query", ""), ctx)
     # user_budget covers one whole outfit. budget caps the price of each listing in this search
     user_budget = ctx["state"].get("budget_max")
@@ -179,6 +198,11 @@ def search_products(args, ctx, _search=None):
     missing_link = wrong_size = 0
     for l in listings:
         if l.get("currency") != "USD":
+            continue
+        # malformed store data: a card needs a name and a real price
+        if not str(l.get("title") or "").strip():
+            continue
+        if not isinstance(l.get("price"), (int, float)) or l["price"] <= 0:
             continue
         if budget is not None and l["price"] > budget:
             continue

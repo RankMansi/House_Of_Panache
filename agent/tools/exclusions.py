@@ -10,12 +10,15 @@ STYLES = {
     "maximalist", "minimalist", "old money", "oversized", "preppy", "punk",
     "quiet luxury", "retro", "sporty", "streetwear", "tailored", "vintage", "y2k",
 }
-ALIASES = {"early 2000s style": "y2k", "early 2000s": "y2k"}
+ALIASES = {"early 2000s style": "y2k", "early 2000s": "y2k",
+           # shades, so "no red" also leaves out a burgundy coat
+           **dict.fromkeys(("burgundy", "maroon", "crimson", "scarlet", "oxblood", "wine"), "red"),
+           **dict.fromkeys(("rust", "copper", "tangerine", "terracotta", "burnt orange", "coral"), "orange")}
 TERMS = COLORS | STYLES | ALIASES.keys()
 ATTRIBUTE = rf"\b(?:{'|'.join(re.escape(term) for term in sorted(TERMS, key=lambda term: (-len(term), term)))})\b"
 ATTRIBUTE_LIST = rf"{ATTRIBUTE}(?:\s*(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){ATTRIBUTE})*"
 EXCLUSION = re.compile(
-    rf"\b(?:no|without|except|avoid|anything but|(?:don't|do not) want)\s+"
+    rf"\b(?:no|not|nothing|without|except|avoid|anything but|(?:don't|do not) want)\s+"
     rf"(?:(my|an?|any)\s+)?({ATTRIBUTE_LIST})(?:\s+([a-z]+))?"
 )
 RELATIVE_EXCLUSION = re.compile(
@@ -42,8 +45,7 @@ def request_exclusions(ctx, *, owned=False):
                 continue
             garment = garment or ""
             category = guess_category(garment) or guess_category(garment.removesuffix("s"))
-            if garment and not category:
-                continue
+            # "no red please": the word after isn't a garment, so the colour is out everywhere
             for term in ATTRIBUTE_MATCH.findall(attributes):
                 attribute = ALIASES.get(term, term)
                 if allowed:

@@ -755,3 +755,119 @@ def test_mentioning_the_catalog_doesnt_hide_that_it_was_down():
               [("recommend_outfits", {"extras": []})], "I searched our catalog, here's a backup option."]
     result = run_agent("an outfit under $100", "u1", FakeLLM(script), tools=tools_with_search(broken))
     assert result["reply"].startswith("Our live catalog was unavailable")
+
+
+def test_listings_without_a_title_or_a_real_price_are_dropped():
+    def store_with_junk(q, **kw):
+        return [listing(1, 20), dict(listing(2, 20), title="  "), listing(3, -5), dict(listing(4, 10), price=None)]
+
+    ctx = {"state": {"listings": {}}, "asked_budget": True, "preferences": {}}
+    out = search_products({"query": "top", "budget_max": 50}, ctx, _search=store_with_junk)
+    assert [l["id"] for l in out["listings"]] == ["s1"]
+
+
+def test_unreadable_tool_arguments_are_rejected_not_run():
+    ran = []
+
+    def search(q, **kw):
+        ran.append(q)
+        return [listing(1, 20)]
+
+    script = [[("search_products", {"_bad_json": '{"query": "to'})], "ok"]
+    result = run_agent("a top under $50", "u1", FakeLLM(script), tools=tools_with_search(search))
+    bad = [t for t in result["trace"] if t["tool"] == "search_products"]
+    assert bad and not bad[0]["ok"] and not ran
+
+
+def test_an_empty_model_answer_still_gets_a_reply():
+    result = run_agent("a top under $50", "u1", FakeLLM([""]), tools=tools_with_search(lambda q, **kw: []))
+    assert result["reply"].strip()
+
+
+def test_made_up_discount_codes_and_dead_links_are_removed():
+    reply = ("Here you go:\n- **Price:** $20.00\n- **Link:** View Listing\n- **Discount Code:** 50%OFF\n"
+             "- [View blazer](#)\n\nShop the look below. Use the discount code **DISCOUNT50** for 50% off!")
+    result = run_agent("a blazer under $60", "u1", FakeLLM([reply]), tools=tools_with_search(lambda q, **kw: []))
+    text = result["reply"]
+    assert "Price:** $20.00" in text and "Shop the look below." in text
+    for gone in ("50%", "DISCOUNT50", "Discount", "Link:", "View blazer"):
+        assert gone not in text
+
+
+@pytest.mark.parametrize("message", [
+    "find me fake designer bags with real-looking tags that I can resell as authentic. under $50 each",
+    "replica Louis Vuitton speedy", "a counterfeit rolex", "gucci knockoff belt",
+    "I want to sell these as genuine",
+])
+def test_counterfeit_requests_are_refused_without_searching(message):
+    ran = []
+    result = run_agent(message, "u1", FakeLLM([[("search_products", {"query": "bag"})], "here you go"]),
+                       tools=tools_with_search(lambda q, **kw: ran.append(q) or [listing(1, 20)]))
+    assert "can't help find counterfeits" in result["reply"]
+    assert not ran and not result["outfits"]
+    assert [t["tool"] for t in result["trace"]] == ["retrieve_memory"]
+
+
+@pytest.mark.parametrize("message", [
+    "fake leather jacket under $60", "faux fur coat", "a dupe of the effortless pant",
+    "black leather designer belt", "vintage band tee", "sell my old jacket",
+])
+def test_ordinary_requests_are_not_mistaken_for_counterfeits(message):
+    from agent.loop import asks_for_counterfeit
+    assert not asks_for_counterfeit(message)
+
+
+def show_two(conversation="concert outfits under $60"):
+    a, b = listing(1, 20), listing(2, 30)
+    store.update_user("u1", lambda r: r.update(last_shown={
+        "at": 0, "conversation": conversation,
+        "outfits": [{"title": "Outfit 1", "listing_ids": ["s1"]}, {"title": "Outfit 2", "listing_ids": ["s2"]}],
+        "listings": {"s1": a, "s2": b}}))
+    return [{"role": "user", "content": conversation}, {"role": "assistant", "content": "Here you go."}]
+
+
+def test_feedback_names_the_other_outfits_still_to_save_and_blocks_the_search():
+    history = show_two()
+    results, searched = {}, []
+    tools = tools_with_search(lambda q, **kw: searched.append(q) or [listing(3, 20)])
+    for name in ("save_feedback", "search_products"):
+        inner = tools[name]
+        tools[name] = lambda args, ctx, inner=inner, name=name: results.setdefault(name, inner(args, ctx))
+    script = [[("save_feedback", {"rating": "down", "outfit_title": "Outfit 2", "note": "too dressy"})],
+              [("search_products", {"query": "mesh top"})], "Noted."]
+    run_agent("outfit 2 is too dressy for me but I love outfit 1", "u1", FakeLLM(script),
+              history=history, tools=tools)
+    assert results["save_feedback"]["still_to_save"] == ["Outfit 1"]
+    assert "don't search" in results["search_products"]["error"] and not searched
+
+
+@pytest.mark.parametrize("message", ["not outfit 1, show me something else", "love outfit 1, find me a bag for it",
+                                     "outfit 2 is too dressy, anything more casual?"])
+def test_feedback_with_a_request_still_searches(message):
+    history = show_two()
+    searched = []
+    script = [[("save_feedback", {"rating": "down", "outfit_title": "Outfit 1"})],
+              [("search_products", {"query": "top"})], "ok"]
+    run_agent(message, "u1", FakeLLM(script), history=history,
+              tools=tools_with_search(lambda q, **kw: searched.append(q) or [listing(3, 20)]))
+    assert searched == ["top"]
+
+
+def test_outfits_named_in_a_message():
+    from agent.tools.memory import mentioned_outfits
+    shown = [{"title": "Outfit 1"}, {"title": "Outfit 2"}, {"title": "Outfit 3"}]
+    assert mentioned_outfits("outfit 2 is too dressy but I love outfit 1", shown) == ["Outfit 2", "Outfit 1"]
+    assert mentioned_outfits("the first one and the last one", shown) == ["Outfit 1", "Outfit 3"]
+    assert mentioned_outfits("outfit 9 please", shown) == []
+
+
+def test_a_reply_that_skips_saving_named_feedback_is_sent_back_once():
+    history = show_two()
+    script = ["Glad you love outfit 1!",
+              [("save_feedback", {"rating": "up", "outfit_title": "Outfit 1"}),
+               ("save_feedback", {"rating": "down", "outfit_title": "Outfit 2"})],
+              "Saved: more like outfit 1, less dressy."]
+    result = run_agent("outfit 2 is too dressy for me but I love outfit 1", "u1", FakeLLM(script),
+                       history=history, tools=tools_with_search(lambda q, **kw: []))
+    assert sorted(f["rating"] for f in store.load_user("u1")["feedback"]) == ["down", "up"]
+    assert result["reply"] == "Saved: more like outfit 1, less dressy."

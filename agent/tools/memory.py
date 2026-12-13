@@ -153,6 +153,25 @@ def _find_outfit(title, outfits):
                  if re.match(rf"outfit {number.group(0)}\b", (o.get("title") or "").lower())), None)
 
 
+# the outfits a message talks about: "outfit 2", "outfit #1", "the first one", "second look"
+_ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "last": -1}
+_OUTFIT_REF = re.compile(r"\b(?:outfit|look|option)\s*#?\s*(\d+)\b"
+                         r"|\b(first|second|third|fourth|last)\s+(?:one|outfit|look|option)\b", re.IGNORECASE)
+
+
+def mentioned_outfits(text, outfits):
+    """Titles of the shown outfits the message refers to, in order."""
+    found = []
+    for number, ordinal in _OUTFIT_REF.findall(text or ""):
+        n = int(number) if number else _ORDINALS[ordinal.lower()]
+        if n == -1:
+            n = len(outfits)
+        outfit = _find_outfit(f"outfit {n}", outfits)
+        if outfit and outfit["title"] not in found:
+            found.append(outfit["title"])
+    return found
+
+
 def save_feedback(args, ctx):
     """Feedback can be about this answer or the previous one: each message is a new
     request, so items shown last time come from last_shown."""
@@ -176,13 +195,23 @@ def save_feedback(args, ctx):
                                  args.get("note"), closet_item_ids=(outfit or {}).get("closet_item_ids"))
     except ValueError as e:
         return {"error": str(e)}
+    if outfit:
+        state.setdefault("reacted_to", []).append(outfit["title"])
     if not new:
-        return {"saved": True, "items": entry.get("titles") or [],
-                "note": "already saved a moment ago, not saved twice"}
-    # rankings later in this same request use it too ("not outfit 1, show me others")
-    state.setdefault("feedback", []).append(entry)
-    out = {"saved": True, "items": [listings[i]["title"][:80] for i in ids]}
-    if not ids:
-        out["note"] = ("couldn't tell which items this is about, so only the note was saved. "
-                       "pass an outfit_title or listing_ids from last_shown_outfits")
+        out = {"saved": True, "items": entry.get("titles") or [],
+               "note": "already saved a moment ago, not saved twice"}
+    else:
+        # rankings later in this same request use it too ("not outfit 1, show me others")
+        state.setdefault("feedback", []).append(entry)
+        out = {"saved": True, "items": [listings[i]["title"][:80] for i in ids]}
+        if not ids:
+            out["note"] = ("couldn't tell which items this is about, so only the note was saved. "
+                           "pass an outfit_title or listing_ids from last_shown_outfits")
+    # the model tends to save the first reaction and move on. point out the others
+    left = [t for t in mentioned_outfits(ctx.get("shopping_request"), shown.get("outfits", []))
+            if t not in state.get("reacted_to", [])]
+    if left:
+        out["still_to_save"] = left
+        out["next"] = (f"the user's message also reacts to {', '.join(left)}. call save_feedback "
+                       "for each of them too, with the rating that matches what they said")
     return out

@@ -758,3 +758,25 @@ def test_dress_trousers_get_a_top_and_shoes(monkeypatch):
         "shoes": listing("shoes", "White Low Top Athletic Shoes", 14)})
     outfit = recommend_outfits({"listing_ids": ["pants"], "extras": []}, c)["outfits"][0]
     assert outfit["listing_ids"] == ["pants", "tee", "shoes"]
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("a jacket for fall, no red or orange please, under $90", {("red", None), ("orange", None)}),
+    ("no red today", {("red", None)}),
+    ("nothing red or orange", {("red", None), ("orange", None)}),
+    ("not red", {("red", None)}),
+    ("no red jackets", {("red", "outerwear")}),
+])
+def test_exclusions_read_from_the_message(message, expected):
+    from agent.tools.exclusions import request_exclusions
+    assert request_exclusions({"shopping_request": message}) == expected
+
+
+@pytest.mark.parametrize("title, excluded", [
+    ("Jacket In Copper", True), ("Burgundy wool coat", True), ("Rust corduroy jacket", True),
+    ("Navy peacoat", False), ("Black trench", False),
+])
+def test_shades_count_as_their_colour(title, excluded):
+    from agent.tools.exclusions import matches_exclusion, request_exclusions
+    found = request_exclusions({"shopping_request": "a jacket, no red or orange please"})
+    assert matches_exclusion(found, title, "outerwear") is excluded

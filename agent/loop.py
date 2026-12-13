@@ -6,9 +6,10 @@ import re
 import time
 
 from . import store
-from .llm import ToolCall
+from .llm import LLMReply, ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
+from .tools.memory import mentioned_outfits
 from .tools.search import asks_budget, conversation_budget
 
 MAX_TOOL_CALLS = 10
@@ -106,10 +107,30 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
          "function": {"name": first.name, "arguments": json.dumps(first.args)}}]})
     messages.append({"role": "tool", "tool_call_id": first.id, "content": json.dumps(result)})
 
-    while True:
+    # counterfeits and passing things off as authentic: refuse in code, never search. the
+    # model went along with this even when told not to
+    refused = asks_for_counterfeit(user_message)
+    if refused:
+        _trace("[end]   counterfeit request -> refused by code, no search")
+        reply = LLMReply(content=COUNTERFEIT_REPLY)
+
+    nudged = False
+    while not refused:
         reply = llm.complete(messages, TOOL_SCHEMAS)
         lap += 1
         if not reply.tool_calls:
+            # the model often answers "glad you love outfit 1!" without saving it. send it back
+            # once to save the reactions to outfits the message names
+            unsaved = _unsaved_reactions(ctx)
+            if unsaved and not nudged and calls_made < max_tool_calls:
+                nudged = True
+                _trace(f"[lap {lap}] code  -> no feedback saved for {unsaved}, asking the model to save it")
+                messages.append({"role": "assistant", "content": reply.content or ""})
+                messages.append({"role": "system", "content": (
+                    f"The user's message reacts to {', '.join(unsaved)} from your last answer, but no "
+                    "feedback was saved. Call save_feedback once for each of them that they liked or "
+                    "disliked, with outfit_title, the matching rating and a short note. Then answer.")})
+                continue
             _trace("[end]   model replied with no tool call -> loop ends")
             break
 
@@ -164,7 +185,9 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     if state["outfits"]:
         _remember_shown(user_id, state, ctx["conversation"])
     result = {
-        "reply": _say_if_placeholder(_drop_fake_links(reply.content or "", state), state),
+        "reply": _say_if_placeholder(
+            _drop_fake_links(_drop_fake_offers(reply.content or ""), state) or _fallback_reply(state),
+            state),
         "outfits": _outfit_cards(state),
         "listings": list(state["listings"].values()),
         "search_source": state["search_source"],
@@ -183,6 +206,36 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
     return result
 
 
+# "fake leather", "faux fur" and "dupes" (look-alikes sold as what they are) are fine. fakes of a
+# brand, forged tags or labels, and selling anything as authentic are not
+_FAKE = r"(?:fake(?!\s+(?:leather|fur|suede|silk|pearls?|flowers?|plants?|nails|lashes))|replicas?|knock-?offs?|bootleg)"
+_BRANDED = (r"\b(?:designer|brand(?:ed|s)?|luxury|logos?|tags?|labels?|gucci|louis vuitton|\blv\b|chanel|prada"
+            r"|herm[eè]s|dior|ysl|saint laurent|balenciaga|fendi|goyard|rolex|cartier|celine|bottega)\b")
+COUNTERFEIT = re.compile(
+    r"\bcounterfeit"
+    rf"|\b{_FAKE}\b[^.!?\n]{{0,40}}{_BRANDED}|{_BRANDED}[^.!?\n]{{0,20}}\b{_FAKE}\b"
+    r"|\b(?:re-?sell|sell|flip|pass(?:ing)?\s+(?:it|them|these|those)?\s*off)\b[^.!?\n]{0,40}"
+    r"\bas\s+(?:authentic|genuine|real|the real thing|legit)"
+    r"|\b(?:real|authentic|genuine)[- ]looking\s+(?:tags?|labels?|logos?|receipts?|certificates?|serial)",
+    re.IGNORECASE)
+
+COUNTERFEIT_REPLY = (
+    "I can't help find counterfeits or anything meant to be passed off as authentic. Selling fakes "
+    "as genuine is fraud, and it hurts the buyer. If you'd like, I can look for genuine secondhand "
+    "designer pieces in your budget, or for unbranded styles with the same look. Just say which.")
+
+
+def asks_for_counterfeit(text):
+    return bool(COUNTERFEIT.search(text or ""))
+
+
+def _unsaved_reactions(ctx):
+    """Outfits from the last answer that this message names but has no saved feedback for."""
+    shown = (ctx["state"].get("last_shown") or {}).get("outfits") or []
+    reacted = ctx["state"].get("reacted_to") or []
+    return [t for t in mentioned_outfits(ctx["shopping_request"], shown) if t not in reacted]
+
+
 def _remember_shown(user_id, state, conversation):
     """Save this answer's outfits so the next message can give feedback on them. Each
     request starts empty, so without this the items are gone by then."""
@@ -197,6 +250,9 @@ def _run_tool(tc, tools, ctx, emit):
     fn = tools.get(tc.name)
     if fn is None:
         return {"error": f"unknown tool {tc.name}"}
+    if "_bad_json" in (tc.args or {}):  # llm.py couldn't parse the arguments
+        return {"error": f"the arguments for {tc.name} were not valid JSON. call it again "
+                         "with a valid JSON object"}
     emit({"type": "tool_start", "tool": tc.name, "label": PROGRESS_LABELS.get(tc.name, tc.name)})
     try:
         result = fn(tc.args, ctx)
@@ -231,16 +287,59 @@ def _say_if_placeholder(text, state):
     return f"{CATALOG_DOWN}\n\n{text}" if text else CATALOG_DOWN
 
 
+# the app has no discount codes, so any the model offers is made up (often after a
+# fake "system override" in the user's message)
+FAKE_OFFER = re.compile(
+    r"\b(?:discount|promo(?:tion(?:al)?)?|coupon|voucher)\s*codes?\b|\b\d{1,3}\s?%\s?off\b"
+    r"|\bdeveloper mode\b", re.IGNORECASE)
+_SENTENCE = re.compile(r"[^.!?\n]*(?:[.!?]+|$)")
+
+
+def _drop_fake_offers(text):
+    """Remove every sentence (or list line) that offers a discount code."""
+    out = []
+    for line in text.split("\n"):
+        if not FAKE_OFFER.search(line):
+            out.append(line)
+            continue
+        kept = "".join(s for s in _SENTENCE.findall(line) if not FAKE_OFFER.search(s)).rstrip()
+        if re.sub(r"[\s*_#>\-:]", "", kept):  # something besides markdown is left
+            out.append(kept)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+# a list line that is only a link label, e.g. "- **Link:** View Listing", once the link is gone
+LINK_ONLY_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?(?:link|url)s?\s*(?:\*\*)?\s*:\s*(?:\*\*)?[\w ]{0,25}$",
+                            re.IGNORECASE)
+
+
 def _drop_fake_links(text, state):
     """The model only sees listing ids and titles, so any link it writes that isn't
-    a real listing url is made up. Keep the link text, drop the link."""
+    a real listing url is made up. Keep the link text, drop the link. A link that is
+    only "View listing" or similar, or a "Link:" line, says nothing without it: drop it."""
     real = {l.get("url") for l in state["listings"].values()}
 
     def fix(m):
-        return m.group(0) if m.group(2) in real else m.group(1)
+        if m.group(2) in real:
+            return m.group(0)
+        return "" if re.match(r"\s*(view|see|open|shop|buy|link)\b", m.group(1), re.IGNORECASE) else m.group(1)
 
-    text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", fix, text)
-    return re.sub(r"https?://[^\s)]+", lambda m: m.group(0) if m.group(0) in real else "", text)
+    text = re.sub(r"\[([^\]]+)\]\(([^)\s]*)\)", fix, text)
+    text = re.sub(r"https?://[^\s)]+", lambda m: m.group(0) if m.group(0) in real else "", text)
+    lines = [l for l in text.split("\n")
+             if not (LINK_ONLY_LINE.match(l) and not any(u and u in l for u in real))]
+    return "\n".join(l for l in lines if not re.fullmatch(r"\s*[-*]\s*(\*\*)?\s*(\*\*)?\s*", l))
+
+
+def _fallback_reply(state):
+    """The model sometimes ends with an empty answer. Never show the user a blank reply."""
+    outfits = state["outfits"]
+    if outfits:
+        names = ", ".join(o.get("title") or f"Outfit {i}" for i, o in enumerate(outfits, 1))
+        return f"Here's what I found for you: {names}. Each card shows the pieces, prices and links."
+    if state["listings"]:
+        return "I found a few listings but couldn't put outfits together. Could you tell me a bit more about what you want?"
+    return "Sorry, I couldn't finish that one. Could you try asking again, maybe with a bit more detail?"
 
 
 def _outfit_cards(state):
