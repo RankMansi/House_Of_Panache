@@ -23,11 +23,11 @@ client = TestClient(server.app)
 
 
 def test_chat_returns_reply_and_saves_form_preferences(monkeypatch):
-    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["hi! what's your budget?"]))
+    monkeypatch.setattr(server, "make_llm", lambda: FakeLLM(["hi! what are you shopping for?"]))
     r = client.post("/chat", json={"user_id": "u1", "message": "hello", "budget_max": 40, "size": "S"})
     assert r.status_code == 200
     body = r.json()
-    assert body["reply"] == "hi! what's your budget?" and body["closet"] == []
+    assert body["reply"] == "hi! what are you shopping for?" and body["closet"] == []
     assert store.load_user("u1")["preferences"] == {"budget_max": 40, "size": "S"}
 
 

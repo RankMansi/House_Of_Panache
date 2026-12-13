@@ -108,6 +108,14 @@ def _plain_amount(text, bare):
     return re.match(_NOT_MONEY, text[bare.end(1):]) is not None
 
 
+def budget_known(ctx):
+    """The user gave a budget in this conversation (chat or form), or said there's none."""
+    if ctx["state"].get("budget_max") is not None:
+        return True
+    texts = [*ctx.get("shopping_history", ()), ctx.get("shopping_request", "")]
+    return any(NO_BUDGET.search(_clean(t)) for t in texts)
+
+
 def _should_ask_budget(ctx):
     """Ask once per conversation, unless the user already said there's no budget."""
     if ctx["state"].get("budget_checked") or ctx.get("asked_budget"):

@@ -981,3 +981,21 @@ def test_ordinary_fit_and_size_talk_is_kept(sentence):
 def test_refusing_a_discount_code_is_kept_but_offering_one_is_not(reply, expected):
     from agent.loop import _drop_fake_offers
     assert _drop_fake_offers(reply) == expected
+
+
+@pytest.mark.parametrize("message, budget", [("find me a black blazer under $60", "$60"),
+                                             ("budget doesn't matter, find me a blazer", "no budget")])
+def test_asking_for_a_budget_the_user_already_gave_is_sent_back(message, budget):
+    searched = []
+    script = ["Do you have a budget in mind for this outfit?",
+              [("search_products", {"query": "black blazer"})], [("recommend_outfits", {})], "Outfit 1."]
+    result = run_agent(message, "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: searched.append(q) or [listing(1, 30)]))
+    assert searched and result["outfits"] and result["reply"] == "Outfit 1."
+
+
+def test_asking_for_a_budget_when_none_was_given_is_left_alone():
+    script = ["What's your budget for this outfit?"]
+    result = run_agent("help me put together a look for a gallery opening", "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: [listing(1, 30)]))
+    assert result["reply"] == "What's your budget for this outfit?"

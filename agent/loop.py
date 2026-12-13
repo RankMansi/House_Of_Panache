@@ -10,7 +10,7 @@ from .llm import LLMReply, ToolCall
 from .prompts import SYSTEM_PROMPT, WRAP_UP_PROMPT
 from .tools import PROGRESS_LABELS, TOOL_SCHEMAS, TOOLS
 from .tools.memory import mentioned_outfits
-from .tools.search import asks_budget, conversation_budget, only_feedback
+from .tools.search import asks_budget, budget_known, conversation_budget, only_feedback
 
 MAX_TOOL_CALLS = 10
 # only one result of these can count (each replaces the last), so a second call in
@@ -119,7 +119,7 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         reply = llm.complete(messages, TOOL_SCHEMAS)
         lap += 1
         if not reply.tool_calls:
-            reminder = None if calls_made >= max_tool_calls else _reminder(ctx, used, nudged)
+            reminder = None if calls_made >= max_tool_calls else _reminder(ctx, used, nudged, reply.content)
             if reminder:
                 _trace(f"[lap {lap}] code  -> model stopped early, sending it back ({reminder[0]})")
                 nudged.add(reminder[0])
@@ -256,8 +256,16 @@ def _closet_gap_notice(ctx, state, reply):
             "Add it to your closet, or give me a small budget and I'll find one secondhand.")
 
 
-def _reminder(ctx, used, nudged):
+def _reminder(ctx, used, nudged, reply_text=None):
     """The model sometimes stops one step short. Returns (kind, message) to send it back, or None."""
+    # "do you have a budget?" when the user already said "under $60" (or that there's none)
+    if (asks_budget(reply_text) and budget_known(ctx) and not used.get("search_products")
+            and "budget" not in nudged and not CLOSET_ONLY.search(ctx["shopping_request"] or "")):
+        budget = ctx["state"].get("budget_max")
+        said = f"a budget of ${budget:g}" if budget is not None else "that there's no budget"
+        return "budget", (
+            f"The user already gave {said} in this conversation, so don't ask about the budget "
+            "again. Search now and build the outfits.")
     # "glad you love outfit 1!" without saving it
     unsaved = _unsaved_reactions(ctx)
     if unsaved and "feedback" not in nudged:
