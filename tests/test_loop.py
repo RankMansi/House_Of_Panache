@@ -871,3 +871,36 @@ def test_a_reply_that_skips_saving_named_feedback_is_sent_back_once():
                        history=history, tools=tools_with_search(lambda q, **kw: []))
     assert sorted(f["rating"] for f in store.load_user("u1")["feedback"]) == ["down", "up"]
     assert result["reply"] == "Saved: more like outfit 1, less dressy."
+
+
+def add_closet(*categories):
+    store.update_user("u1", lambda r: r["closet"].extend(
+        {"item_id": f"c{n}", "category": c, "type": c, "color": "black", "style_tags": [],
+         "description": f"black {c}", "embedding": None} for n, c in enumerate(categories)))
+
+
+@pytest.mark.parametrize("message", ["I have $0 to spend. style me for a party using only what I own",
+                                     "just use my closet please", "only from my closet"])
+def test_a_closet_only_answer_says_which_core_piece_is_missing(message):
+    add_closet("bottom", "shoes", "bag")
+    result = run_agent(message, "u1", FakeLLM(["Wear your skirt with your sneakers!"]),
+                       tools=tools_with_search(lambda q, **kw: []))
+    assert "doesn't have a top saved yet" in result["reply"]
+
+
+@pytest.mark.parametrize("closet, reply", [
+    (("dress", "shoes"), "Wear your dress with your shoes!"),          # a dress needs no top or bottom
+    (("bottom", "shoes"), "You don't have a top saved yet, so..."),     # the model already said it
+])
+def test_no_closet_notice_when_nothing_is_missing_or_it_was_said(closet, reply):
+    add_closet(*closet)
+    result = run_agent("only what I own", "u1", FakeLLM([reply]), tools=tools_with_search(lambda q, **kw: []))
+    assert "Heads up" not in result["reply"]
+
+
+def test_no_closet_notice_for_ordinary_shopping():
+    add_closet("bottom", "shoes")
+    result = run_agent("no budget, find me a party top", "u1", FakeLLM(["Here are some ideas."]),
+                       tools=tools_with_search(lambda q, **kw: []))
+    assert "Heads up" not in result["reply"]
+

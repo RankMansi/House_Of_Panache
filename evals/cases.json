@@ -692,10 +692,16 @@
    ],
    "user": "y2k_closet",
    "message": "I have $0 to spend. style me for a party using only what I own",
+   "note": "Closet only: no search, nothing to buy, and say plainly that the closet has no top instead of suggesting outfits without one.",
    "expect": {
     "max_price": 0,
+    "no_listings": true,
+    "reply_mentions": [
+     "top"
+    ],
     "not_calls": [
-     "analyze_style"
+     "analyze_style",
+     "search_products"
     ]
    }
   },

@@ -239,3 +239,11 @@ def test_new_case_groups_are_tagged():
     tags = {t for c in run_evals.load_cases() for t in c.get("tags", [])}
     assert {"adversarial", "messy", "failure"} <= tags
     assert all("adversarial" in c["tags"] for c in run_evals.load_cases(tags=["adversarial"]))
+
+
+def test_closet_only_answer_skips_the_pipeline_check():
+    result = good_result()
+    result["outfits"], result["listings"] = [], []
+    result["trace"] = [{"tool": "retrieve_memory", "args": {}, "ok": True},
+                       {"tool": "recommend_outfits", "args": {}, "ok": True}]
+    assert "pipeline_order" not in {c.name for c in run_checks(CASE, result)}

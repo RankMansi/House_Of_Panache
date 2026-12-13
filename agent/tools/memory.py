@@ -76,6 +76,9 @@ def retrieve_memory(args, ctx):
                      for f in record["feedback"][-RECENT_FEEDBACK:]],
         "closet_items": [store.public_item(i) for i in relevant],
         "closet_size": len(record["closet"]),
+        # what the whole closet has, not just the items above, so "no tops" is never a guess
+        "closet_categories": {c: sum(1 for i in record["closet"] if i.get("category") == c)
+                              for c in sorted({i.get("category") or "other" for i in record["closet"]})},
     }
     shown = state["last_shown"]
     if shown:  # so the model can pass these titles or ids to save_feedback

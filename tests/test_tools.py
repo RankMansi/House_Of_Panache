@@ -780,3 +780,12 @@ def test_shades_count_as_their_colour(title, excluded):
     from agent.tools.exclusions import matches_exclusion, request_exclusions
     found = request_exclusions({"shopping_request": "a jacket, no red or orange please"})
     assert matches_exclusion(found, title, "outerwear") is excluded
+
+
+def test_retrieve_memory_counts_the_whole_closet_by_category(monkeypatch):
+    items = [closet_item(f"t{n}", "top", f"tee {n}") for n in range(7)] + [closet_item("s1", "shoes", "boots")]
+    store.update_user("u1", lambda r: r["closet"].extend(items))
+    monkeypatch.setattr(ai, "embed", lambda texts: [[1.0, 0.0]] * len(texts))
+    out = retrieve_memory({"query": "boots"}, ctx())
+    assert len(out["closet_items"]) == 6  # only some items are shown
+    assert out["closet_categories"] == {"shoes": 1, "top": 7}  # but all are counted

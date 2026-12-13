@@ -194,6 +194,9 @@ def run_agent(user_message, user_id, llm, history=None, uploads=None, on_progres
         "trace": trace,
         "hit_tool_limit": hit_limit,
     }
+    gap = _closet_gap_notice(ctx, state, result["reply"])
+    if gap:
+        result["reply"] = "\n\n".join(filter(None, (result["reply"], gap)))
     shown = [listing for outfit in result["outfits"] for listing in outfit["listings"]] or result["listings"]
     if any(listing.get("size_status") == "unverified" for listing in shown):
         notice = "Some sizes are unverified. Check the merchant’s size details before buying."
@@ -227,6 +230,35 @@ COUNTERFEIT_REPLY = (
 
 def asks_for_counterfeit(text):
     return bool(COUNTERFEIT.search(text or ""))
+
+
+# "$0 to spend", "only what I own", "just from my closet". not "no budget" (that's no limit)
+CLOSET_ONLY = re.compile(
+    r"\$\s?0(?:\.0+)?\b(?!\s*-)|\b(?:zero|no) (?:money|dollars)\b|\bnothing to spend\b"
+    r"|\bcan'?t (?:buy|spend) anything\b|\bwithout buying\b|\b(?:only|just) (?:use )?(?:what i (?:own|have)"
+    r"|(?:(?:from|in) )?my (?:own )?(?:closet|wardrobe|clothes))\b", re.IGNORECASE)
+_PIECES = {"top": "a top", "bottom": "a bottom (jeans, trousers or a skirt)", "shoes": "shoes"}
+
+
+def _closet_gap_notice(ctx, state, reply):
+    """A closet-only answer can't be complete without a core piece the closet doesn't have.
+    The prompt asks the model to say so, but it often styles around the gap silently."""
+    if state["listings"] or not CLOSET_ONLY.search(ctx["shopping_request"] or ""):
+        return None
+    have = {item.get("category") for item in state.get("closet_items", {}).values()}
+    if not have:
+        return None
+    missing = [] if "shoes" in have else ["shoes"]
+    if "dress" not in have:
+        missing = [p for p in ("top", "bottom") if p not in have] + missing
+    said = lambda p: re.search(rf"\b(?:don'?t|do not|no|haven'?t|without|missing|isn'?t)\b[^.!?\n]{{0,40}}\b{p}s?\b",
+                               reply or "", re.IGNORECASE)
+    missing = [p for p in missing if not said(p)]
+    if not missing:
+        return None
+    pieces = " or ".join(_PIECES[p] for p in missing)
+    return (f"Heads up: your closet doesn't have {pieces} saved yet, so these looks need one. "
+            "Add it to your closet, or give me a small budget and I'll find one secondhand.")
 
 
 def _unsaved_reactions(ctx):
