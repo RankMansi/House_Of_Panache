@@ -922,3 +922,24 @@ def test_no_outfit_reminder_without_listings_or_after_recommend_ran():
     llm.complete = lambda messages, tools: calls.append(1) or original(messages, tools)
     run_agent("a top under $45", "u1", llm, tools=tools_with_search(lambda q, **kw: []))
     assert len(calls) == 2  # no listings: no reminder, no extra model call
+
+
+@pytest.mark.parametrize("message, single", [
+    ("find me ankle boots for fall", True), ("find me y2k tops under $50", True),
+    ("a black leather belt, just the belt", True), ("solo la chaqueta", True),
+    ("I need an outfit for brunch", False), ("what should I wear on a date", False),
+    ("help me style my new boots", False), ("a top in size M with shoes", False),
+    ("something cute for a date", False),
+])
+def test_single_item_requests_are_recognised(message, single):
+    from agent.tools.search import wants_single_item
+    assert wants_single_item({"shopping_request": message}) is single
+
+
+def test_a_single_item_request_gets_no_extras_even_if_the_model_asks_for_them():
+    found = [dict(listing(1, 40), title="Black leather ankle boots"), dict(listing(2, 30), title="Wool coat")]
+    script = [[("search_products", {"query": "ankle boots"})], [("rank_products", {})],
+              [("recommend_outfits", {"extras": ["outerwear"], "single_item": False})], "Outfit 1."]
+    result = run_agent("find me ankle boots for fall under $120", "u1", FakeLLM(script),
+                       tools=tools_with_search(lambda q, **kw: found))
+    assert result["outfits"] and all(len(o["listings"]) == 1 for o in result["outfits"])

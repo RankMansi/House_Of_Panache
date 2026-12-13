@@ -140,6 +140,45 @@ ASKS_FOR_ITEMS = re.compile(
     re.IGNORECASE)
 
 
+# "just the boots", "a white tee, nothing else", "solo la chaqueta"
+SAYS_SINGLE = re.compile(
+    r"\b(?:just|only|s[oó]lo)\s+(?:the|a|an|one|this|that|la|el|los|las|un|una)\b"
+    r"|\bnothing else\b|\bjust that\b", re.IGNORECASE)
+# asks for a whole outfit, or for help putting one together
+SAYS_OUTFIT = re.compile(
+    r"\b(?:outfits?|looks?|wear|styl(?:e|ing)|put together|head to toe|ensemble|go(?:es)? with|pair(?:ed)? with"
+    r"|match(?:es)? with|complete|conjuntos?|atuendos?|look completo)\b", re.IGNORECASE)
+_ITEM_CATEGORIES = {"top", "bottom", "dress", "outerwear", "shoes", "bag"}
+
+
+def wants_single_item(ctx):
+    """The request is for one kind of item, not an outfit: "find me ankle boots for fall",
+    "just a white tee". Then nothing else is bought for it, whatever the model passed. Looks
+    back through the chat for a message like "around 120" that names nothing."""
+    for text in [ctx.get("shopping_request"), *reversed(ctx.get("shopping_history") or [])]:
+        if not text:
+            continue
+        if SAYS_SINGLE.search(text):
+            return True
+        if SAYS_OUTFIT.search(text):
+            return False
+        named = _named_categories(text)
+        if named:
+            return len(named) == 1  # "a top with shoes" is more than one item: the model decides
+    return False
+
+
+def _named_categories(text):
+    """The item categories a message names: "a top in size M with shoes" -> {top, shoes}."""
+    found = set()
+    for word in re.findall(r"[a-z]+", text.lower()):
+        singular = word[:-1] if word.endswith("s") and not word.endswith("ss") else word
+        category = guess_category(word) or guess_category(singular)
+        if category in _ITEM_CATEGORIES:
+            found.add(category)
+    return found
+
+
 def only_feedback(ctx):
     """Feedback was saved in this request and the message asks for nothing new."""
     return bool(ctx["state"].get("reacted_to")) and not (

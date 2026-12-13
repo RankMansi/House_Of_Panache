@@ -7,7 +7,7 @@ from .. import ai
 from .categories import NEEDS, guess_category, item_category, words
 from .exclusions import matches_exclusion, request_exclusions
 from .memory import disliked_listing_ids
-from .search import search_products
+from .search import search_products, wants_single_item
 
 W_STYLE, W_PRICE, W_GAP = 0.5, 0.25, 0.25
 W_REQUEST = 0.75
@@ -244,7 +244,8 @@ def recommend_outfits(args, ctx):
         category_of.setdefault(i, guess_category(listing["title"]))
     # a single item ("a white tee") is shown with closet pieces it goes with, but nothing
     # else is bought for it. extras: [] alone can't say this, it also means "no extras suit"
-    single = bool(args.get("single_item"))
+    # the model sometimes adds extras to "find me ankle boots for fall"
+    single = bool(args.get("single_item")) or wants_single_item(ctx)
     extras = [] if single else [s for s in dict.fromkeys(args.get("extras") or []) if s in EXTRA_SLOTS]
     order = [i for i in (args.get("listing_ids") or [r["id"] for r in ranked]) if i in listings]
     if extras and not args.get("listing_ids"):
