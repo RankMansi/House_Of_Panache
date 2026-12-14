@@ -8,6 +8,7 @@ from .categories import guess_category, is_bundle, listing_category
 from .eligibility import requested_sizes, size_status, title_size, valid_merchant_url
 from .exclusions import matches_exclusion, request_exclusions
 from .shopify import CatalogError, shopify_search
+from .sanitize import clean_title
 
 FALLBACK_FILE = Path(__file__).resolve().parents[2] / "data" / "fallback_sample.json"
 
@@ -370,7 +371,7 @@ def search_products(args, ctx, _search=None):
 
     # the model only needs a short version. full data stays in state for the frontend
     short = [
-        {"id": l["id"], "title": l["title"][:80], "price": l["price"], "seller": l["seller"],
+        {"id": l["id"], "title": clean_title(l["title"]), "price": l["price"], "seller": l["seller"],
          **({"size": l.get("size"), "size_status": l["size_status"]} if l.get("size_status") else {})}
         for l in kept
     ]

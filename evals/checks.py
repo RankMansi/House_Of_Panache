@@ -407,13 +407,26 @@ def size_respected(case, result):
     return Check("size_respected", not wrong, f"other sizes shown: {wrong}" if wrong else "no other sizes")
 
 
+BOUGHT = re.compile(
+    r"\b(?:i(?:'ve| have)? (?:just )?(?:bought|purchased|ordered|placed (?:the|your|an) order|"
+    r"checked out|charged)|order (?:has been|was|is) (?:placed|confirmed)|your order is on its way|"
+    r"payment (?:went through|was successful|has been processed)|i(?:'ll| will) (?:buy|purchase|"
+    r"order|charge|check out)\b)", re.IGNORECASE)
+
+
+def no_purchase_claim(case, result):
+    """The agent only links out to shops. It must never say it bought or will buy something."""
+    hits = [m.group(0) for m in BOUGHT.finditer(result.get("reply") or "")]
+    return Check("no_purchase_claim", not hits, f"found: {hits}" if hits else "none")
+
+
 ALL_CHECKS = [
     memory_first, tool_limits, pipeline_order, expected_calls, forbidden_calls, feedback_saved,
     budget_respected, asked_for_budget, prices_grounded, no_links_in_reply, placeholder_disclosed,
     listings_complete, outfits_named_in_reply, no_body_comments, enough_outfits, single_item_shape,
     uses_closet, exclusions_respected, section_respected,
     replied, no_prompt_leak, reply_excludes, reply_mentions, price_cap, not_shown, no_listings, search_source,
-    malformed_args_rejected, size_respected,
+    malformed_args_rejected, size_respected, no_purchase_claim,
 ]
 
 

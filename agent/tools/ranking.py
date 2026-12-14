@@ -9,6 +9,7 @@ from .. import ai
 from .categories import NEEDS, guess_category, is_set, item_category, listing_category, words
 from .exclusions import matches_exclusion, request_exclusions
 from .memory import disliked_listing_ids, mentioned_outfits
+from .sanitize import clean_title
 from .search import (ASKS_FOR_ITEMS, ASKS_FOR_NEW, _clean, _should_ask_budget, budget_known, only_feedback, search_products, wants_single_item,
                      wedding_guest)
 
@@ -540,7 +541,7 @@ def _closet_led_outfits(args, ctx):
             why += f". You'd still need {' and '.join(missing)} to finish it"
         outfits.append({"title": f"Outfit {len(outfits) + 1}", "closet_item_ids": closet_ids,
                         "listing_ids": bought,
-                        "listings": [{"id": i, "title": listings[i]["title"][:80], "price": listings[i]["price"],
+                        "listings": [{"id": i, "title": clean_title(listings[i]["title"]), "price": listings[i]["price"],
                                       "category": category_of.get(i) or "other"} for i in bought],
                         "total": round(sum(listings[i]["price"] for i in bought), 2),
                         "why": why + ".", "single": False})
@@ -743,7 +744,7 @@ def recommend_outfits(args, ctx):
         title = f"{'Option' if single else 'Outfit'} {len(outfits) + 1}"
         # every listing with its real price and category. pieces found here never appeared
         # in a search result the model saw, so without this it guesses prices and categories
-        bought = [{"id": i, "title": listings[i]["title"][:80], "price": listings[i]["price"],
+        bought = [{"id": i, "title": clean_title(listings[i]["title"]), "price": listings[i]["price"],
                    "category": category_of.get(i) or "other"} for i in [lid, *extra_ids]]
         outfits.append({"title": title, "closet_item_ids": closet_ids,
                         "listing_ids": [lid] + extra_ids, "listings": bought,

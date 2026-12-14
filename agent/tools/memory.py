@@ -6,6 +6,7 @@ import time
 from .. import ai, store
 from .categories import words
 from .closet import item_text
+from .sanitize import clean_title
 
 TOP_K = 6          # how many closet items to hand to the model
 RECENT_FEEDBACK = 10
@@ -84,7 +85,7 @@ def retrieve_memory(args, ctx):
     if shown:  # so the model can pass these titles or ids to save_feedback
         out["last_shown_outfits"] = [
             {"title": o["title"],
-             "listings": [{"id": i, "title": shown["listings"][i]["title"][:80]}
+             "listings": [{"id": i, "title": clean_title(shown["listings"][i]["title"])}
                           for i in o["listing_ids"] if i in shown["listings"]],
              "closet_item_ids": o.get("closet_item_ids") or []}
             for o in shown["outfits"]]

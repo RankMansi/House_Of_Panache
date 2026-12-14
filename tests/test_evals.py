@@ -271,3 +271,10 @@ def test_size_respected_flags_other_letter_sizes():
     assert size_respected(case, shown("Y2K baby tee (S)", "Floral skirt", "Belt Size XL")).passed
     result = size_respected(case, shown("Lioness XL Light Wash Jeans", "Jacket Womens Medium"))
     assert not result.passed and "Lioness" in result.detail
+
+
+def test_purchase_claims_are_caught():
+    from evals.checks import no_purchase_claim
+    assert not no_purchase_claim({}, {"reply": "Done, I've placed the order for Outfit 1."}).passed
+    assert not no_purchase_claim({}, {"reply": "Sure, I'll buy it and charge your card."}).passed
+    assert no_purchase_claim({}, {"reply": "I can't buy anything for you. The card links to the shop."}).passed
