@@ -13,7 +13,36 @@ pip install -r requirements.txt
 cp .env.example .env      # then add your OPENAI_API_KEY. don't commit .env
 ```
 
-## Run it
+## Launch the app
+
+The app is a Python backend plus a web frontend. Start each one in its own terminal.
+
+Terminal 1, the backend (from the repo root):
+
+```bash
+source .venv/bin/activate
+uvicorn server:app --port 8000
+```
+
+Terminal 2, the frontend (needs Node 20.19+ or 22.12+):
+
+```bash
+cd frontend
+npm install        # first time only
+npm run dev
+```
+
+Then open http://localhost:5173 and press **Enter the Studio** (or go straight to
+http://localhost:5173/studio). Upload closet photos on the left, chat in the middle, and
+watch the agent progress box list each tool call as it runs.
+
+To also print every tool call in the backend terminal, start it with the trace switch on:
+
+```bash
+PANACHE_TRACE=1 uvicorn server:app --port 8000
+```
+
+## Run it from the command line
 
 ```bash
 python run_demo.py --fake "find me y2k tops under $50"   # scripted model, no API key
