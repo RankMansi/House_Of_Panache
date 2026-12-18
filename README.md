@@ -123,3 +123,9 @@ tests/
 
 Made by Agentic Divas: 
 Farah Song | Mansi Rank | Esha Gohil | Hailey Gamer
+
+## Gallery
+<img width="1697" height="902" alt="Screenshot 2026-12-14 at 3 22 51 am" src="https://github.com/user-attachments/assets/6a446b32-a8a7-46d3-ae96-f2abf87519f7" />
+<img width="1681" height="883" alt="Screenshot 2026-12-14 at 2 39 44 pm" src="https://github.com/user-attachments/assets/4b24939e-ff79-45aa-beb9-bdcdd18f00fb" />
+<img width="1697" height="902" alt="Screenshot 2026-12-14 at 3 23 18 am" src="https://github.com/user-attachments/assets/4d43b16f-0127-4f92-95e4-121b4714e244" />
+<img width="1681" height="883" alt="Screenshot 2026-12-14 at 2 38 55 pm" src="https://github.com/user-attachments/assets/9fa6be17-4740-4e8c-b44c-ecb503058ab2" />
